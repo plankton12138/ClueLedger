@@ -1,4 +1,4 @@
-"""Run the frozen T01 r1 through the isolated product workspace chat API."""
+"""Run supported single-turn tasks through the isolated product workspace chat API."""
 
 import hashlib
 import hmac
@@ -10,10 +10,10 @@ import time
 from collections.abc import Callable
 from contextlib import suppress
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from tempfile import TemporaryDirectory
 
-from eval.benchmark.evaluate import JsonObject, evidence_sha256
+from eval.benchmark.evaluate import SUPPORTED_CODE_RULES, JsonObject
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from httpx import URL, InvalidURL, Response
@@ -30,15 +30,13 @@ from hastings.server.file_app import (
 )
 from hastings.server.model_connections import ModelConnectionService
 from hastings.server.provider_config import DEFAULT_CONFIG_PATH
-from hastings.workspace.files import STRUCTURE_PATH
+from hastings.workspace.files import STRUCTURE_PATH, has_chapter_content, is_managed_path
 from hastings.workspace.module_assembly import ASSEMBLY_PATH, AssemblyStore
 from hastings.workspace.state import RecentWorkspaces
 
-# Pin content as well as identity so editing the task in-place cannot enable a new workflow.
-_T01_R1 = "06712bbb9cc85777ff05989f1a122d4c25fe9656a3ee22473336197b9bd7e96e"
-_UNSUPPORTED = "Runner supports only the unchanged T01 r1 task definition."
 _WORKSPACES = "/api/file-workspaces"
-_BOOK = "雪山温泉旅馆"
+_BOOK = "work"
+_ASSETS = Path(__file__).resolve().parent
 _BAD_PATH = re.compile(r'[\\:<>"|?*\x00-\x1f]')
 _PROVIDER_ERRORS = ("MODEL_CALL_FAILED", "MODEL_NOT_CONFIGURED")
 _TERMINAL = ("completed", "failed", "interrupted", "stopped", "partial", "needs_input")
@@ -87,11 +85,108 @@ class _ReadOnlyCredentials:
         raise PermissionError("Benchmark credentials are read-only.")
 
 
-def _supported(task: JsonObject) -> bool:
+def _opening_step(task: JsonObject) -> tuple[str, str, str]:
+    """Resolve supported execution capabilities before touching a fixture or model."""
     try:
-        return evidence_sha256(task) == _T01_R1
-    except (TypeError, ValueError):
-        return False
+        scenario = task["scenario"]
+        if task["schema_version"] != 1 or scenario["environment"] != {
+            "entrypoint": "workspace_chat",
+            "model": "online",
+        }:
+            raise _Unavailable("Runner 只支持 Schema v1 的写作台在线对话。")
+        cases = scenario["cases"]
+        if len(cases) != 1:
+            raise _Unavailable("Runner 目前只支持一个独立副本。")
+        case_id, case = next(iter(cases.items()))
+        if "selection" in case["fixture"]["focus"]:
+            raise _Unavailable("Runner 目前支持作品主页和文件焦点，暂不支持引用选段。")
+        if len(case["steps"]) != 1:
+            raise _Unavailable("Runner 目前只支持一轮对话。")
+        step = case["steps"][0]
+        checkpoint = {"case": case_id, "step": step["id"]}
+        code_checks = task["code_graders"].values()
+        structure_available = False
+        for check in code_checks:
+            rule = check["rule"]
+            kind = rule["type"]
+            if kind not in SUPPORTED_CODE_RULES:
+                raise _Unavailable(f"评测器尚不支持自动判据 {kind}。")
+            if kind == "workspace_diff":
+                structure_available |= rule["required"].get(STRUCTURE_PATH) in (
+                    "created",
+                    "modified",
+                )
+        checks = [*code_checks, *task["llm_graders"].values()]
+        if not any(check["role"] == "required" for check in checks) or any(
+            check["checkpoint"] != checkpoint for check in checks
+        ):
+            raise _Unavailable("判据必须对应唯一的运行步骤，且至少有一条必过项。")
+        if any("turn_trace" in check["evidence"] for check in checks):
+            raise _Unavailable("Runner 可归档 Trace，但评测器尚不能把它用作判据证据。")
+        if not structure_available and any(
+            "workspace_after" in check["evidence"] for check in task["llm_graders"].values()
+        ):
+            raise _Unavailable("文件语义判定目前仅支持已声明写入的 STRUCTURE.md。")
+        author_text = scenario["messages"][step["message"]]
+        if not isinstance(author_text, str) or not author_text.strip():
+            raise ValueError("empty message")
+        return case_id, step["id"], author_text
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
+        raise _Unavailable("任务定义或消息引用无效。") from exc
+
+
+def _fixture(task: JsonObject, case_id: str) -> tuple[dict[str, bytes], str | None]:
+    definition = task["scenario"]["cases"][case_id]["fixture"]
+    files = {}
+    seen = set()
+    try:
+        for path, source in definition["files"].items():
+            parts = path.split("/")
+            if (
+                not is_managed_path(path)
+                or _BAD_PATH.search(path)
+                or any(
+                    part in ("", ".", "..")
+                    or part.endswith((".", " "))
+                    or PureWindowsPath(part).is_reserved()
+                    for part in parts
+                )
+                or path.casefold() in seen
+            ):
+                raise _Unavailable("预置文件必须使用不同的作品受管路径。")
+            seen.add(path.casefold())
+            if "text" in source:
+                files[path] = source["text"].encode("utf-8")
+                continue
+            relative = Path(source["asset"])
+            asset = (_ASSETS / relative).resolve(strict=True)
+            if (
+                relative.is_absolute()
+                or ".." in relative.parts
+                or not asset.is_relative_to(_ASSETS)
+            ):
+                raise _Unavailable("预置素材必须位于评测素材目录内。")
+            data = asset.read_bytes()
+            data.decode("utf-8")
+            if hashlib.sha256(data).hexdigest() != source["sha256"]:
+                raise _Unavailable("预置素材摘要与任务定义不一致。")
+            files[path] = data
+        focus = definition["focus"]
+        selected_path = focus.get("path")
+        if focus["kind"] == "file" and selected_path not in files:
+            raise _Unavailable("文件焦点必须指向本轮预置的文件。")
+    except (OSError, ValueError, TypeError, KeyError):
+        raise _Unavailable("无法读取任务定义中的预置文件或素材。") from None
+    return files, selected_path
+
+
+def unsupported_reason(task: JsonObject) -> str | None:
+    try:
+        case_id, _, _ = _opening_step(task)
+        _fixture(task, case_id)
+    except _Unavailable as exc:
+        return str(exc)
+    return None
 
 
 def _invalid(reason: str) -> JsonObject:
@@ -104,19 +199,21 @@ def _app(config: Path | None, root: Path, approval_key: bytes | None) -> tuple[F
         credentials = _ReadOnlyCredentials(build_credential_store())
         book, _, _ = load_provider_book(config_path, None, credentials)
     except Exception:
-        raise _Unavailable("Cannot load product model configuration or credentials.") from None
+        raise _Unavailable("无法读取模型配置或凭据，请检查启动时使用的配置文件。") from None
     chosen = book.selection()
     profile = book.profile(chosen.connection_id) if chosen.connection_id else None
     if profile is not None and profile.auth_method == "subscription":
         # Refresh can rotate a shared refresh token on the provider, even without local writes.
-        raise _Unavailable("Select an API-key connection; subscription auth is not isolated.")
+        raise _Unavailable(
+            "当前模型使用订阅登录。请选择可用的 API Key 连接，或用 --config 指定评测配置。"
+        )
     if profile is not None and chosen.available:
         try:
             endpoint = URL(profile.base_url)
         except InvalidURL:
             endpoint = URL("")
         if not endpoint.is_absolute_url or endpoint.scheme not in ("http", "https"):
-            raise _Unavailable("Product model endpoint is not a valid HTTP(S) URL.")
+            raise _Unavailable("模型连接地址必须是有效的 HTTP(S) URL。")
     token = None
     if approval_key is not None and profile is not None and chosen.available:
         # Only the process-keyed MAC leaves this function, never raw route
@@ -211,37 +308,47 @@ def _binding_ids(book: Path) -> list[str]:
     return [binding.id for binding in AssemblyStore(book).read().bindings]
 
 
-def _preflight(client: TestClient, root: Path) -> tuple[JsonObject, str, dict[str, str]]:
+def _preflight(
+    client: TestClient, root: Path, files: dict[str, bytes], selected_path: str | None
+) -> tuple[JsonObject, str, dict[str, str]]:
     try:
         selected = _json(client.get("/api/model-connections"))["selection"]
         connection_id, model = selected["connection_id"], selected["model"]
     except Exception:
-        raise _Unavailable("Cannot read the product's model selection.") from None
+        raise _Unavailable("无法读取线簿的模型选择。") from None
     if selected.get("available") is not True or not all(
         isinstance(value, str) and value.strip() for value in (connection_id, model)
     ):
-        raise _Unavailable("No available model selected in the product configuration.")
+        raise _Unavailable("没有可用模型，请在线簿模型设置中选择已配置 API Key 的连接与模型。")
 
     book = root / _BOOK
     try:
         workspace = _json(client.post(_WORKSPACES, json={"path": str(book), "create": True}))
         workspace_id = workspace["id"]
         base = f"{_WORKSPACES}/{workspace_id}"
+        for path, data in files.items():
+            destination = book / path
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with destination.open("xb") as stream:
+                stream.write(data)
         _json(client.get(base + "/files"))
+        if selected_path is not None:
+            _json(client.get(base + "/file", params={"path": selected_path}))
         history = _json(client.get(base + "/conversations"))
         before, _ = _snapshot(book)
         if (
-            before.keys() - {".gitignore"}
+            {path: digest for path, digest in before.items() if path != ".gitignore"}
+            != {path: hashlib.sha256(data).hexdigest() for path, data in files.items()}
             or history["items"] != []
             or history["active_turn"] is not None
             or _library_ids(root / "modules-library")
             or _binding_ids(book)
         ):
-            raise _Unavailable("Expected a clean work home, conversation, and module library.")
+            raise _Unavailable("作品文件、会话或模块初态与任务定义不一致。")
     except _Unavailable:
         raise
     except Exception:
-        raise _Unavailable("Cannot create or inspect the isolated work and module state.") from None
+        raise _Unavailable("无法建立或核对任务定义的隔离初态。") from None
     return {"valid": True, "connection_id": connection_id, "model": model}, workspace_id, before
 
 
@@ -249,21 +356,21 @@ def prepare(
     task: JsonObject, config: Path | None, *, approval_key: bytes | None = None
 ) -> JsonObject:
     """Check an expendable product fixture without starting a conversation or model probe."""
-    if not _supported(task):
-        return _invalid(_UNSUPPORTED)
     try:
+        case_id, _, _ = _opening_step(task)
+        files, selected_path = _fixture(task, case_id)
         with TemporaryDirectory(prefix="clueledger-preflight-") as temporary:
             root = Path(temporary)
             app, token = _app(config, root, approval_key)
             with TestClient(app) as client:
-                selection, _, _ = _preflight(client, root)
+                selection, _, _ = _preflight(client, root, files, selected_path)
                 if token is not None:
                     selection["approval_token"] = token
                 return selection
     except _Unavailable as exc:
         return _invalid(str(exc))
     except Exception:
-        return _invalid("Cannot initialize or clean up the isolated product preflight.")
+        return _invalid("无法创建或清理评测预检使用的临时作品。")
 
 
 def _now() -> str:
@@ -340,12 +447,16 @@ def _await_terminal(
 
 
 def _start_turn(
-    client: TestClient, base: str, author_text: str, run: JsonObject
+    client: TestClient, base: str, author_text: str, run: JsonObject, selected_path: str | None
 ) -> tuple[str, str, str | None]:
     response = client.post(
         base + "/conversations",
-        # Fresh work-home focus: no selected file, references, task text, or grader metadata.
-        json={"text": author_text, "request_key": "opening-request", "purpose": "chat"},
+        json={
+            "text": author_text,
+            "request_key": "opening-request",
+            "purpose": "chat",
+            "context": {"selected_path": selected_path},
+        },
     )
     accepted = _json(response)
     if response.status_code != 202:
@@ -414,6 +525,37 @@ def _collect(
     return missing
 
 
+def _capture_chapters(
+    client: TestClient, base: str, task: JsonObject, evidence: JsonObject
+) -> None:
+    numbers = {
+        check["rule"]["chapter"]
+        for check in task["code_graders"].values()
+        if check["rule"]["type"] == "chapter_saved"
+    }
+    if not numbers or "workspace_after" not in evidence:
+        return
+    catalog = _json(client.get(base + "/files"))["chapters"]
+    results = {}
+    for number in sorted(numbers):
+        observations: list[bool | None] = []
+        for entry in catalog:
+            if entry["chapter_number"] != number or entry["chapter_type"] != "regular":
+                continue
+            path = entry["path"]
+            try:
+                file = _json(client.get(base + "/file", params={"path": path}))
+                if file["digest"] != evidence["workspace_after"].get(path):
+                    raise ValueError("Chapter changed after snapshot.")
+                observations.append(has_chapter_content(file["text"]))
+            except Exception:
+                observations.append(None)
+        results[str(number)] = (
+            True if True in observations else None if None in observations else False
+        )
+    evidence["chapters_after"] = results
+
+
 def execute(
     task: JsonObject,
     config: Path | None,
@@ -450,8 +592,8 @@ def execute(
     mark("preflight_started", "Checking task, model selection, and isolated work fixture.")
     approved = False
     try:
-        if not _supported(task):
-            raise _Unavailable(_UNSUPPORTED)
+        case_id, step_id, author_text = _opening_step(task)
+        files, selected_path = _fixture(task, case_id)
         if not math.isfinite(timeout) or timeout <= 0:
             raise _Unavailable("Timeout must be a finite positive number.")
         root = run_dir.expanduser().resolve() / "isolation"
@@ -465,24 +607,27 @@ def execute(
         if approval is not None and (token is None or not hmac.compare_digest(token, approval[1])):
             raise _Unavailable("Model configuration changed after approval; run preflight again.")
         with TestClient(app) as client:
-            selection, workspace_id, before = _preflight(client, root)
+            selection, workspace_id, before = _preflight(client, root, files, selected_path)
             approved = True
             evidence.update(preflight={"valid": True}, workspace_before=before)
             run = evidence["run"] = {
                 "workspace_id": workspace_id,
                 "model": selection["model"],
                 "connection_id": selection["connection_id"],
-                "case_id": "main",
-                "step_id": "start_work",
+                "case_id": case_id,
+                "step_id": step_id,
             }
-            mark("preflight_passed", "Empty work, conversation, and module library confirmed.")
+            mark(
+                "preflight_passed",
+                "Verified task fixture, empty conversation, and empty module library.",
+            )
             try:
-                author_text = task["scenario"]["messages"]["request"]
                 conversation, operation_id, started_at = _start_turn(
                     client,
                     f"{_WORKSPACES}/{workspace_id}",
                     author_text,
                     run,
+                    selected_path,
                 )
             except Exception:
                 evidence["execution_error"] = "TURN_NOT_ACCEPTED"
@@ -536,6 +681,10 @@ def execute(
                     _iso(terminal.get("at")),
                 )
                 missing = _collect(root, evidence, rows, terminal)
+                try:
+                    _capture_chapters(client, f"{_WORKSPACES}/{workspace_id}", task, evidence)
+                except Exception:
+                    missing.append("chapters_after")
                 mark(
                     "evidence_partial" if missing else "evidence_collected",
                     "Unavailable evidence: " + ", ".join(missing) + "."

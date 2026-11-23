@@ -2,6 +2,8 @@
 
 线簿协助作者修改和续写长篇小说。评测关注 Agent 能否按作者的意图和约束完成真实写作任务，交付作者可以使用的结果。
 
+本地构建和启动见[评测系统 SETUP](SETUP.md)。
+
 ## 建设目标
 
 - **可测**：把真实业务流程转化为可执行、可判定的场景和成功标准。
@@ -36,7 +38,7 @@ flowchart TD
 
 ### 1. 构建 Benchmark（评测任务集）
 
-当前从一条空作品起步任务开始。见 [Benchmark 任务与 Schema](benchmark/README.md)。
+当前有两条任务：保存第一版全书结构、在对话里交付人物小传与调查起点。见 [Benchmark 任务与 Schema](benchmark/README.md)。
 
 ### 2. 设计评测优化和 Agent 迭代
 

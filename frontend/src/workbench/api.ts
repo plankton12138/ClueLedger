@@ -38,7 +38,21 @@ export type RunDetail = {
   report_versions: string[]; report_version?: string; available_evidence: string[];
 };
 export type TraceArchive = { events: import("../components/trace/types").TraceEvent[]; details: Record<string, Rule> };
-export const PAGE_SIZE = 20;
+export type Comparison = {
+  baseline: Run; current: Run;
+  differences: { field: string; baseline: unknown; current: unknown }[];
+  expected_changes?: { field: string; baseline: unknown; current: unknown }[];
+  check_diffs?: { check_id: string; baseline?: string | null; current?: string | null; role?: string | null }[];
+  comparable: boolean;
+};
+export type Issue = {
+  id: string; title: string; category: "product" | "evaluator" | "env";
+  status: "open" | "fixed" | "verified" | "regraded";
+  found_run_id?: string | null; found_node?: string;
+  decision?: string; verify_run_id?: string | null; verify_summary?: string;
+  created_at?: string; updated_at?: string;
+};
+export const PAGE_SIZE = 50;
 
 export function runUrl(id: string, suffix = "") {
   return `/api/runs/${encodeURIComponent(id)}${suffix}`;
@@ -69,6 +83,14 @@ export async function request<T>(path: string, options?: RequestInit): Promise<T
 export function post<T>(path: string, body: object) {
   return request<T>(path, {
     method: "POST",
+    headers: { "Content-Type": "application/json", "X-Workbench-Intent": "local" },
+    body: JSON.stringify(body),
+  });
+}
+
+export function patch<T>(path: string, body: object) {
+  return request<T>(path, {
+    method: "PATCH",
     headers: { "Content-Type": "application/json", "X-Workbench-Intent": "local" },
     body: JSON.stringify(body),
   });

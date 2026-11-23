@@ -1,6 +1,6 @@
 # Benchmark Task Schema v1
 
-Task 按白皮书拆成三个业务块：[场景实例与输入](#1-场景实例与输入)、[确定性 Code Grader](#2-确定性-code-grader)、[LLM Grader](#3-llm-grader)。`schema_version: 1` 是外层格式标记。[T01](tasks/t01.json)是当前唯一的样例。
+Task 按白皮书拆成三个业务块：[场景实例与输入](#1-场景实例与输入)、[确定性 Code Grader](#2-确定性-code-grader)、[LLM Grader](#3-llm-grader)。`schema_version: 1` 是外层格式标记。[T01](tasks/t01.json)示范保存结构，[T02](tasks/t02.json)示范只在对话中交付草稿。
 
 ```mermaid
 flowchart TD

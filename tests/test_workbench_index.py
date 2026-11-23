@@ -18,10 +18,11 @@ def task_variant(path, task_id, revision):
     save(path, task)
 
 
-def test_catalog_lists_repository_t01_without_fake_entries():
+def test_catalog_lists_repository_tasks_without_fake_entries():
     catalog = index.Catalog.load({"writing": T01.parent})
     assert [(row.library_id, row.task_id, row.revision) for row in catalog.list()] == [
-        ("writing", "T01", 1)
+        ("writing", "T01", 1),
+        ("writing", "T02", 1),
     ]
     assert catalog.detail("writing", "T01", 1)["scenario"]["cases"]["main"]["steps"]
 
@@ -108,6 +109,10 @@ def test_archive_filters_before_paging_and_orders_by_actual_start(tmp_path):
         "prose",
     ]
     assert [r.run_id for r in archive.list(task=ref, limit=2)] == ["provider", "baseline"]
+    assert [r.run_id for r in archive.list(task=ref, limit=2, newest_first=True)] == [
+        "retry",
+        "baseline-z",
+    ]
     assert [r.run_id for r in archive.list(task=ref, offset=2, limit=2)] == ["baseline-z", "retry"]
     assert [r.run_id for r in archive.list(kind="regression")] == ["prose"]
     assert [r.run_id for r in archive.list(timing="unknown")] == ["missing"]

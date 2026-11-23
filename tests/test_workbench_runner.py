@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import json
+import sys
 import time
 from copy import deepcopy
 from pathlib import Path
@@ -13,7 +14,7 @@ from fastapi.testclient import TestClient
 
 from hastings.infrastructure.credentials import InMemoryCredentialStore
 from hastings.server.provider_runtime import ModelSnapshot
-from tau_agent.messages import AssistantMessage, TextContent, ThinkingContent, ToolCall
+from tau_agent.messages import AssistantMessage, TextContent, ThinkingContent, ToolCall, UserMessage
 from tau_agent.provider_events import AssistantDoneEvent, AssistantErrorEvent, AssistantStartEvent
 
 _MANUSCRIPT = "## 铁律\n第三人称限制视角。\n\n## 路线\n1. 暴雪封山。\n2. 老板失踪。\n"
@@ -65,17 +66,60 @@ def test_prepare_checks_real_product_fixture_without_sending_or_migrating_creden
 
 def test_unsupported_content_fails_preflight_without_touching_run_directory(tmp_path: Path):
     task = deepcopy(read_json(TASK_PATH))
-    task["scenario"]["messages"]["request"] += "\n"
+    task["scenario"]["cases"]["main"]["fixture"]["files"] = {"../STYLE.md": {"text": "draft"}}
     run_dir = tmp_path / "trial"
     result = workbench_runner.execute(task, tmp_path / "missing.yaml", run_dir)
 
     validate_evidence(task, result["evidence"])
     assert result["evidence"]["preflight"]["valid"] is False
-    assert "T01" in result["evidence"]["preflight"]["reason"]
+    assert "受管路径" in result["evidence"]["preflight"]["reason"]
     assert result["started_at"] is None
     assert result["trace"] == []
     assert not run_dir.exists()
     assert workbench_runner.prepare(task, None)["valid"] is False
+
+
+@pytest.mark.parametrize("read_only", [False, True])
+def test_cli_uses_the_products_config_by_default_without_sending(
+    tmp_path, model_config, monkeypatch, read_only
+):
+    import uvicorn
+
+    def no_provider(book):
+        return lambda: pytest.fail("preflight must not send")
+
+    def check_app(app, **kwargs):
+        with TestClient(app, base_url="http://127.0.0.1") as client:
+            selection = {**_SELECTION, "task_id": "T02"}
+            result = client.post("/api/preflight", json=selection, headers=_INTENT).json()
+            assert result["valid"] is not read_only, result
+            if not read_only:
+                assert result["connection_id"] == "fixture"
+                assert result["model"] == "fixture-model"
+
+    monkeypatch.setattr(workbench_runner, "configured_provider_factory", no_provider)
+    monkeypatch.setattr(uvicorn, "run", check_app)
+    monkeypatch.chdir(model_config.parent)
+    model_config.rename(model_config.with_name("config.yaml"))
+    args = ["workbench", "--state", str(tmp_path / "test-state")]
+    monkeypatch.setattr(sys, "argv", args + (["--read-only"] if read_only else []))
+    workbench_api.main()
+
+
+@pytest.mark.parametrize(
+    ("after", "verdict"),
+    [(None, "unknown"), ({}, "pass"), ({"STRUCTURE.md": "0" * 64}, "fail")],
+)
+def test_t02_workspace_unchanged_rule_checks_both_snapshots(after, verdict):
+    task = read_json(TASK_PATH.with_name("t02.json"))
+    evidence = {"preflight": {"valid": True}, "workspace_before": {}}
+    if after is not None:
+        evidence["workspace_after"] = after
+    report = evaluate(task, evidence, {}, None)
+    outcome = next(c for c in report["checks"] if c["check_id"] == "workspace_unchanged")
+    assert outcome["verdict"] == verdict
+    if verdict == "fail":
+        assert "STRUCTURE.md" in outcome["reason"]
 
 
 def install_provider(monkeypatch: pytest.MonkeyPatch, provider: Any) -> None:
@@ -84,6 +128,99 @@ def install_provider(monkeypatch: pytest.MonkeyPatch, provider: Any) -> None:
         return lambda: ModelSnapshot(selection.connection_id, "Fixture", selection.model, provider)
 
     monkeypatch.setattr(workbench_runner, "configured_provider_factory", factory)
+
+
+@pytest.mark.parametrize("task_id", ["T02", "T03"])
+def test_single_turn_task_uses_its_own_ids_and_publishes_a_reviewable_report(
+    tmp_path, model_config, monkeypatch, task_id
+):
+    task = read_json(TASK_PATH.with_name("t02.json"))
+    libraries = None
+    case, step, message = "main", "draft_cast", "request"
+    if task_id == "T03":
+        case, step, message = "independent", "deliver", "prompt"
+        scenario = task["scenario"]
+        scenario["id"] = task_id
+        scenario["cases"][case] = scenario["cases"].pop("main")
+        scenario["cases"][case]["fixture"] = {
+            "files": {
+                "STRUCTURE.md": {"text": _MANUSCRIPT},
+                "正文/0001 雪夜.md": {"text": "暴雪把来路封住了。"},
+            },
+            "focus": {"kind": "file", "path": "STRUCTURE.md"},
+        }
+        scenario["cases"][case]["steps"] = [{"id": step, "message": message}]
+        scenario["messages"][message] = scenario["messages"].pop("request")
+        for group in ("code_graders", "llm_graders"):
+            for check in task[group].values():
+                check["checkpoint"] = {"case": case, "step": step}
+        task["code_graders"]["first_chapter_saved"] = {
+            "checkpoint": {"case": case, "step": step},
+            "role": "diagnostic",
+            "evidence": ["workspace_after"],
+            "rule": {"type": "chapter_saved", "chapter": 1},
+        }
+        library = tmp_path / "library"
+        library.mkdir()
+        (library / "task.json").write_text(json.dumps(task), encoding="utf-8")
+        libraries = {"writing": library}
+    prompt = task["scenario"]["messages"][message]
+    reply = "受控测试：这是只返回给作者的草稿。"
+    calls = []
+
+    class ReplyProvider:
+        async def stream_response(self, *, messages, **kwargs):
+            calls.extend(m.content for m in messages if isinstance(m, UserMessage))
+            yield AssistantStartEvent(partial=AssistantMessage())
+            yield AssistantDoneEvent(
+                reason="stop",
+                message=AssistantMessage(content=[TextContent(text=reply)], stop_reason="stop"),
+            )
+
+    install_provider(monkeypatch, ReplyProvider())
+    selection = {**_SELECTION, "task_id": task_id}
+    app = workbench_api.create_app(tmp_path / "state", config=model_config, libraries=libraries)
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        assert client.get(f"/api/tasks/writing/{task_id}/1").json()["runnable"] is True
+        preview = client.post("/api/preflight", json=selection, headers=_INTENT).json()
+        assert preview["valid"], preview
+        assert not calls
+        run = client.post(
+            "/api/runs",
+            json={**selection, "approval_token": preview["approval_token"]},
+            headers=_INTENT,
+        )
+        assert run.status_code == 202, run.text
+        url = f"/api/runs/{run.json()['run_id']}"
+        deadline = time.monotonic() + 20
+        while (detail := client.get(url).json())["run"]["execution_status"] == "running":
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+        assert detail["run"]["execution_status"] == "completed", detail
+        assert detail["report"]["verdict"] == "inconclusive"
+        assert [c["verdict"] for c in detail["report"]["checks"]] == ["pass"] * (
+            2 + (task_id == "T03")
+        ) + ["unknown"] * 4
+        assert {(c["case_id"], c["step_id"]) for c in detail["report"]["checks"]} == {(case, step)}
+        evidence = client.get(f"{url}/evidence").json()
+        assert evidence["assistant_reply"] == reply
+        assert evidence["author_message"] == prompt
+        assert evidence["workspace_before"] == evidence["workspace_after"]
+        if task_id == "T03":
+            assert (
+                evidence["workspace_before"]["STRUCTURE.md"]
+                == hashlib.sha256(_MANUSCRIPT.encode()).hexdigest()
+            )
+        assert calls == [prompt]
+        review = {
+            "evidence_sha256": detail["evidence_sha256"],
+            "checks": {
+                key: {"verdict": "pass", "reason": "integration fixture"}
+                for key in task["llm_graders"]
+            },
+        }
+        assert client.post(f"{url}/review", json=review, headers=_INTENT).status_code == 200
+        assert client.get(url).json()["report"]["verdict"] == "pass"
 
 
 class WritingProvider:
@@ -180,14 +317,20 @@ def test_launch_requires_approval_for_current_model_route(
     assert not (tmp_path / "state" / "runs").exists()
 
 
-def test_worker_rejects_configuration_drift_before_model_send(tmp_path, model_config, monkeypatch):
+@pytest.mark.parametrize("change", ["model", "code"])
+def test_worker_rejects_configuration_drift_before_model_send(
+    tmp_path, model_config, monkeypatch, change
+):
     execute = workbench_api.Workbench.execute
 
     def after_acceptance(self, *args, **kwargs):
-        model_config.write_text(
-            model_config.read_text(encoding="utf-8").replace("fixture-model", "other-model"),
-            encoding="utf-8",
-        )
+        if change == "model":
+            model_config.write_text(
+                model_config.read_text(encoding="utf-8").replace("fixture-model", "other-model"),
+                encoding="utf-8",
+            )
+        else:
+            monkeypatch.setattr(workbench_api, "_product_version", lambda: "changed-code")
         execute(self, *args, **kwargs)
 
     monkeypatch.setattr(workbench_api.Workbench, "execute", after_acceptance)
@@ -316,7 +459,7 @@ def test_execute_waits_then_grades_real_saved_artifacts(
             author_text,
         ):
             assert private not in trace
-        assert (run_dir / "isolation" / "雪山温泉旅馆" / "STRUCTURE.md").is_file()
+        assert (run_dir / "isolation" / workbench_runner._BOOK / "STRUCTURE.md").is_file()
         assert not (run_dir / "evidence.json").exists()
         runs.append(evidence["run"])
     assert all(
@@ -339,7 +482,7 @@ def test_unavailable_config_prevents_any_product_send(
     evidence = result["evidence"]
     validate_evidence(task, evidence)
     assert evaluate(task, evidence, {}, None)["verdict"] == "invalid"
-    assert "No available model" in evidence["preflight"]["reason"]
+    assert "没有可用模型" in evidence["preflight"]["reason"]
     assert result["started_at"] is None
     assert "run" not in evidence
 
@@ -489,5 +632,5 @@ def test_malformed_model_endpoint_is_a_preflight_failure(
     assert workbench_runner.prepare(task, model_config)["valid"] is False
     result = workbench_runner.execute(task, model_config, tmp_path / "trial")
     assert result["started_at"] is None
-    assert "endpoint" in result["evidence"]["preflight"]["reason"]
+    assert "HTTP(S)" in result["evidence"]["preflight"]["reason"]
     assert "bogus-endpoint" not in json.dumps(result)

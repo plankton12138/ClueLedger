@@ -36,6 +36,7 @@ from eval.benchmark.workbench_index import (
     RunTiming,
     TaskRef,
 )
+from eval.benchmark.workbench_issues import IssueCreate, IssueStore, IssueUpdate
 from eval.benchmark.workbench_store import Store, bound_checks, grade_capture
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse
@@ -43,11 +44,14 @@ from pydantic import BaseModel, ConfigDict
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.staticfiles import StaticFiles
 
+from hastings.server.provider_config import DEFAULT_CONFIG_PATH
+
 JsonObject = dict[str, Any]
 REPO = BENCHMARK.parents[1]
 HISTORY = BENCHMARK.parent / "data/runs/T01/2026-11-21/index.json"
 STATE = BENCHMARK.parent / "data/workbench"
-EVALUATOR_VERSION = "t01-v1"
+EVALUATOR_VERSION = "single-turn-v3"
+READ_ONLY_REASON = "服务以仅浏览模式启动。"
 ISOLATION_WARNING = "临时隔离目录未能清理；不要导出该目录。"
 PAGE_OFFSET = Annotated[int, Query(ge=0)]
 PAGE_LIMIT = Annotated[int, Query(ge=1, le=100)]
@@ -116,13 +120,9 @@ def _permit(request: Request) -> None:
         raise HTTPException(403, "工作台写操作只允许同源请求。")
 
 
-def _preflight(
-    ref: TaskRef, task: JsonObject, config: Path | None, approval_key: bytes
-) -> JsonObject:
-    if ref != TaskRef("writing", "T01", 1) or task != grader.read_json(grader.TASK_PATH):
-        return {"valid": False, "reason": "当前 Runner 只支持正式 writing/T01 r1。"}
+def _preflight(task: JsonObject, config: Path | None, approval_key: bytes) -> JsonObject:
     if config is None:
-        return {"valid": False, "reason": "服务未配置在线模型（--config）。"}
+        return {"valid": False, "reason": READ_ONLY_REASON}
     from eval.benchmark.workbench_runner import prepare
 
     return {
@@ -140,13 +140,22 @@ class Workbench:
         self.libraries = libraries
         self.catalog = Catalog.load(libraries)
         self.config = config
+        self.product_version = _product_version() if config is not None else None
         self._approval_secret = secrets.token_bytes(32)
         self.lock = Lock()
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="evaluation")
         self.active: str | None = None
 
-    def approval_key(self, selection: Selection) -> bytes:
-        subject = json.dumps([asdict(selection.ref()), selection.baseline_id, EVALUATOR_VERSION])
+    def approval_key(self, selection: Selection, task: JsonObject, product_version: str) -> bytes:
+        subject = json.dumps(
+            [
+                asdict(selection.ref()),
+                grader.evidence_sha256(task),
+                selection.baseline_id,
+                EVALUATOR_VERSION,
+                product_version,
+            ]
+        )
         return hmac.digest(self._approval_secret, subject.encode(), "sha256")
 
     def task(self, ref: TaskRef) -> JsonObject:
@@ -225,6 +234,9 @@ class Workbench:
 
     def store(self) -> Store:
         return Store(self.state / "revisions")
+
+    def issues(self) -> IssueStore:
+        return IssueStore(self.state / "issues.json")
 
     def legacy_packet(
         self, run: JsonObject, legacy: Legacy, evidence: JsonObject | None
@@ -308,7 +320,25 @@ class Workbench:
         try:
             from eval.benchmark.workbench_runner import execute
 
-            result = execute(task, self.config, path.parent, approval=approval)
+            result: JsonObject
+            current_version = _product_version()
+            if approval is not None and current_version != data.get("product_version"):
+                evidence = {
+                    **grader.task_identity(task),
+                    "preflight": {
+                        "valid": False,
+                        "reason": "被测代码已变化，请重启工作台后再执行。",
+                    },
+                }
+                result = {
+                    "evidence": evidence,
+                    "milestones": [
+                        {"type": "preflight_failed", "summary": evidence["preflight"]["reason"]}
+                    ],
+                }
+            else:
+                data["product_version"] = current_version
+                result = execute(task, self.config, path.parent, approval=approval)
             evidence = result["evidence"]
             started = result.get("started_at")
             turn = evidence.get("run", {})
@@ -328,7 +358,6 @@ class Workbench:
                 if "workspace_before" in evidence
                 else None
             )
-            data["product_version"] = _product_version()
             packet = self.store().append(run_id, task, evidence, terminal_summary=data)
             run["verdict"] = packet["report"]["verdict"]
             published = True
@@ -432,19 +461,18 @@ def create_app(
 
     @app.get("/api/tasks/{library_id}/{task_id}/{revision}")
     def task_detail(library_id: str, task_id: str, revision: int) -> JsonObject:
+        from eval.benchmark.workbench_runner import unsupported_reason
+
         ref = TaskRef(library_id, task_id, revision)
         task = book.task(ref)
-        supported = ref == TaskRef("writing", "T01", 1) and task == grader.read_json(
-            grader.TASK_PATH
-        )
-        runnable = supported and book.config is not None
+        reason = unsupported_reason(task)
+        if reason is None and book.config is None:
+            reason = READ_ONLY_REASON
         return {
             "task": task,
             "revisions": book.catalog.revisions(library_id, task_id),
-            "runnable": runnable,
-            "reason": None
-            if runnable
-            else ("服务未配置在线模型。" if supported else "此修订没有 Runner。"),
+            "runnable": reason is None,
+            "reason": reason,
         }
 
     @app.get("/api/runs")
@@ -454,6 +482,7 @@ def create_app(
         revision: int | None = None,
         kind: RunKind | None = None,
         timing: RunTiming = "started",
+        newest_first: bool = False,
         offset: PAGE_OFFSET = 0,
         limit: PAGE_LIMIT = 20,
     ) -> JsonObject:
@@ -463,7 +492,12 @@ def create_app(
                 raise HTTPException(422, "按任务筛选需要库、任务和修订。")
             ref = TaskRef(library_id, task_id, revision)
         rows = book.archive().list(
-            task=ref, kind=kind, timing=timing, offset=offset, limit=limit + 1
+            task=ref,
+            kind=kind,
+            timing=timing,
+            newest_first=newest_first,
+            offset=offset,
+            limit=limit + 1,
         )
         items = []
         store = book.store()
@@ -520,8 +554,11 @@ def create_app(
 
     @app.get("/api/runs/{run_id}/compare")
     def compare(run_id: str, baseline_id: str) -> JsonObject:
-        current, baseline = book.meta(run_id), book.meta(baseline_id)
-        differences = []
+        current_meta, baseline_meta = book.meta(run_id), book.meta(baseline_id)
+        current_detail = book.detail(run_id)
+        baseline_detail = book.detail(baseline_id)
+        control: list[JsonObject] = []
+        expected: list[JsonObject] = []
         for field in (
             "task",
             "model",
@@ -530,22 +567,76 @@ def create_app(
             "evaluator_version",
             "product_version",
         ):
-            a = baseline["run"].get(field, baseline.get(field))
-            b = current["run"].get(field, current.get(field))
-            if a != b or a is None:
-                differences.append({"field": field, "baseline": a, "current": b})
-        return {
-            "baseline": book.detail(baseline_id)["run"],
-            "current": book.detail(run_id)["run"],
-            "differences": differences,
-            "comparable": not differences,
+            a = baseline_meta["run"].get(field, baseline_meta.get(field))
+            b = current_meta["run"].get(field, current_meta.get(field))
+            if a == b and a is not None:
+                continue
+            row = {"field": field, "baseline": a, "current": b}
+            if field == "product_version":
+                expected.append(row)
+            else:
+                control.append(row)
+        baseline_checks = {
+            check["check_id"]: check
+            for check in (baseline_detail.get("report") or {}).get("checks") or []
+            if isinstance(check, dict) and isinstance(check.get("check_id"), str)
         }
+        check_diffs = []
+        for check in (current_detail.get("report") or {}).get("checks") or []:
+            if not isinstance(check, dict) or not isinstance(check.get("check_id"), str):
+                continue
+            previous = baseline_checks.get(check["check_id"])
+            check_diffs.append(
+                {
+                    "check_id": check["check_id"],
+                    "baseline": None if previous is None else previous.get("verdict"),
+                    "current": check.get("verdict"),
+                    "role": check.get("role") or (previous or {}).get("role"),
+                }
+            )
+        return {
+            "baseline": baseline_detail["run"],
+            "current": current_detail["run"],
+            "differences": control,
+            "expected_changes": expected,
+            "check_diffs": check_diffs,
+            "comparable": not control,
+        }
+
+    @app.get("/api/issues")
+    def list_issues() -> JsonObject:
+        return {"items": book.issues().list()}
+
+    @app.post("/api/issues", status_code=201)
+    def create_issue(body: IssueCreate, request: Request) -> JsonObject:
+        _permit(request)
+        if body.found_run_id is not None:
+            book.meta(body.found_run_id)
+        return book.issues().create(body)
+
+    @app.patch("/api/issues/{issue_id}")
+    def update_issue(issue_id: str, body: IssueUpdate, request: Request) -> JsonObject:
+        _permit(request)
+        if body.verify_run_id is not None:
+            book.meta(body.verify_run_id)
+        try:
+            return book.issues().update(issue_id, body)
+        except KeyError as exc:
+            raise HTTPException(404, "问题单不存在。") from exc
 
     @app.post("/api/preflight")
     def preflight(selection: Selection, request: Request) -> JsonObject:
         _permit(request)
-        ref = selection.ref()
-        return _preflight(ref, book.task(ref), book.config, book.approval_key(selection))
+        task = book.task(selection.ref())
+        if book.product_version is None:
+            return {"valid": False, "reason": READ_ONLY_REASON}
+        version = _product_version()
+        if version != book.product_version:
+            return {"valid": False, "reason": "被测代码已变化，请重启工作台后再执行。"}
+        return {
+            **_preflight(task, book.config, book.approval_key(selection, task, version)),
+            "product_version": version,
+        }
 
     @app.post("/api/runs", status_code=202)
     def start(selection: Launch, request: Request) -> JsonObject:
@@ -555,12 +646,17 @@ def create_app(
         token = selection.approval_token
         if token is None or not re.fullmatch(r"[0-9a-f]{64}", token):
             raise HTTPException(409, "请先通过预检并确认运行设置。")
-        approval_key = book.approval_key(selection)
-        preview = _preflight(ref, task, book.config, approval_key)
+        if book.product_version is None:
+            raise HTTPException(409, READ_ONLY_REASON)
+        version = _product_version()
+        if version != book.product_version:
+            raise HTTPException(409, "被测代码已变化，请重启工作台后再执行。")
+        approval_key = book.approval_key(selection, task, version)
+        preview = _preflight(task, book.config, approval_key)
         if not preview["valid"]:
             raise HTTPException(409, preview["reason"])
         if not hmac.compare_digest(preview.get("approval_token", ""), token):
-            raise HTTPException(409, "运行设置已变化，请重新预检。")
+            raise HTTPException(409, "模型设置或被测代码已变化，请重新预检。")
         if selection.baseline_id is not None and book.meta(selection.baseline_id)["run"][
             "task"
         ] != asdict(ref):
@@ -580,8 +676,10 @@ def create_app(
                         title=task["scenario"]["title"],
                         task=asdict(ref),
                         execution_status="running",
+                        model=preview.get("model"),
                     ),
                     "baseline_id": selection.baseline_id,
+                    "product_version": version,
                     "evaluator_version": EVALUATOR_VERSION,
                     "milestones": [
                         {
@@ -674,7 +772,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state", type=Path, default=STATE)
     parser.add_argument("--history", type=Path, default=HISTORY if HISTORY.is_file() else None)
-    parser.add_argument("--config", type=Path)
+    model_source = parser.add_mutually_exclusive_group()
+    model_source.add_argument("--config", type=Path, help="override the product model config path")
+    model_source.add_argument("--read-only", action="store_true", help="disable online trials")
     parser.add_argument("--web", type=Path, default=REPO / "frontend/dist-workbench")
     parser.add_argument("--library", action="append", default=[], metavar="ID=DIRECTORY")
     parser.add_argument("--port", type=int, default=8765)
@@ -703,8 +803,9 @@ def main() -> None:
             )
         )
         return
+    config = None if args.read_only else (args.config or DEFAULT_CONFIG_PATH).expanduser().resolve()
     app = create_app(
-        args.state, history=args.history, config=args.config, web=args.web, libraries=libraries
+        args.state, history=args.history, config=config, web=args.web, libraries=libraries
     )
     uvicorn.run(app, host="127.0.0.1", port=args.port)
 

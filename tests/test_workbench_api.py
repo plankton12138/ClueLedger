@@ -394,6 +394,16 @@ def test_unsafe_origins_and_missing_runner_cannot_start(client):
     assert not client.get("/api/runs?timing=not_started").json()["items"]
 
 
+def test_t02_is_browsable_in_read_only_mode(client):
+    response = client.get("/api/tasks/writing/T02/1")
+    assert response.status_code == 200
+    detail = response.json()
+    assert detail["task"]["scenario"]["id"] == "T02"
+    assert detail["revisions"] == [1]
+    assert detail["runnable"] is False
+    assert detail["reason"] == "服务以仅浏览模式启动。"
+
+
 def test_trace_links_same_turn_retry_and_omits_unapproved_fields():
     def event(seq, kind, **fields):
         return {"seq": seq, "type": kind, "at": f"2026-11-21T11:00:0{seq}+08:00", **fields}
@@ -412,3 +422,64 @@ def test_trace_links_same_turn_retry_and_omits_unapproved_fields():
     assert second["status"] == "ok"
     assert second["retry_of_span_id"] == first["span_id"]
     assert "args" not in result["details"]["1"]
+
+
+def test_issues_closed_loop_and_compare_separates_product_version(client, tmp_path):
+    created = client.post(
+        "/api/issues",
+        json={
+            "title": "放宽铁律位置",
+            "category": "product",
+            "decision": "按块识别 ## 铁律",
+            "found_run_id": "base",
+            "found_node": "首次写入被拦截",
+        },
+        headers=INTENT,
+    )
+    assert created.status_code == 201
+    issue = created.json()
+    assert issue["id"] == "ISS-01"
+    assert issue["status"] == "open"
+    assert client.get("/api/issues").json()["items"][0]["id"] == "ISS-01"
+
+    updated = client.patch(
+        "/api/issues/ISS-01",
+        json={"status": "verified", "verify_run_id": "last", "verify_summary": "复跑一次成功"},
+        headers=INTENT,
+    )
+    assert updated.status_code == 200
+    assert updated.json()["verify_run_id"] == "last"
+
+    state = tmp_path / "state"
+    for run_id, product, started in (
+        ("base", "v1", "2026-11-21T11:00:00+08:00"),
+        ("rerun", "v2", "2026-11-21T13:00:00+08:00"),
+    ):
+        path = state / "runs" / run_id / "summary.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps(
+                {
+                    "run": {
+                        "run_id": run_id,
+                        "kind": "task",
+                        "task": SELECTION,
+                        "execution_status": "completed",
+                        "started_at": started,
+                        "model": "deepseek-flash",
+                        "verdict": "pass",
+                    },
+                    "product_version": product,
+                    "evaluator_version": "t01-v1",
+                    "connection_id": "api",
+                    "initial_sha256": "same",
+                }
+            ),
+            encoding="utf-8",
+        )
+    compared = client.get("/api/runs/rerun/compare?baseline_id=base").json()
+    assert compared["comparable"] is True
+    assert compared["differences"] == []
+    assert compared["expected_changes"] == [
+        {"field": "product_version", "baseline": "v1", "current": "v2"}
+    ]

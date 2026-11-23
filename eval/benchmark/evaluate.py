@@ -1,4 +1,4 @@
-"""Grade captured T01 evidence without running the product or a model."""
+"""Grade captured benchmark evidence without running the product or a model."""
 
 import argparse
 import hashlib
@@ -10,6 +10,9 @@ from typing import Any, TypeGuard
 TASK_PATH = Path(__file__).with_name("tasks") / "t01.json"
 STRUCTURE_PATH = "STRUCTURE.md"
 MODULE_LISTS = ("library_module_ids", "binding_ids")
+SUPPORTED_CODE_RULES = frozenset(
+    {"workspace_diff", "workspace_unchanged", "modules_empty", "chapter_saved"}
+)
 
 type JsonObject = dict[str, Any]
 type Result = tuple[str, str, list[str]]
@@ -65,6 +68,14 @@ def validate_evidence(task: JsonObject, evidence: JsonObject) -> None:
                 not isinstance(i, str) or not i.strip() for i in ids
             ):
                 raise ValueError(f"modules_after/{key} must be a list of nonempty IDs.")
+    if "chapters_after" in evidence:
+        chapters = evidence["chapters_after"]
+        if not isinstance(chapters, dict) or any(
+            not re.fullmatch(r"[1-9][0-9]*", number)
+            or (saved is not None and type(saved) is not bool)
+            for number, saved in chapters.items()
+        ):
+            raise ValueError("chapters_after must map chapter numbers to booleans or null.")
     for key in ("structure_text", "assistant_reply", "execution_error"):
         if key in evidence and not isinstance(evidence[key], str):
             raise ValueError(f"{key} must be text.")
@@ -102,12 +113,26 @@ def workspace_diff(rule: JsonObject, evidence: JsonObject) -> Result:
             changes[path] = "deleted"
         elif before[path].lower() != after[path].lower():
             changes[path] = "modified"
-    required = rule["required"]
-    passed = all(changes.get(path) == kind for path, kind in required.items()) and (
-        rule["allow_other_changes"] or changes == required
-    )
+    if rule["type"] == "workspace_unchanged":
+        passed = not changes
+    else:
+        required = rule["required"]
+        passed = all(changes.get(path) == kind for path, kind in required.items()) and (
+            rule["allow_other_changes"] or changes == required
+        )
     summary = ", ".join(f"{kind}: {path}" for path, kind in changes.items()) or "none"
     return "pass" if passed else "fail", f"Observed workspace changes: {summary}.", refs
+
+
+def chapter_saved(rule: JsonObject, evidence: JsonObject) -> Result:
+    number = str(rule["chapter"])
+    saved = evidence.get("chapters_after", {}).get(number)
+    refs = [f"chapters_after/{number}"] if saved is not None else []
+    if saved is True:
+        return "pass", f"Chapter {number} is in the persisted catalog and has content.", refs
+    if saved is False:
+        return "fail", f"No saved chapter {number} with content.", refs
+    return "unknown", f"Cannot verify saved chapter {number}.", refs
 
 
 def modules_empty(evidence: JsonObject) -> Result:
@@ -246,8 +271,10 @@ def evaluate(
             else:
                 rule = check["rule"]
                 match rule["type"]:
-                    case "workspace_diff":
+                    case "workspace_diff" | "workspace_unchanged":
                         verdict, reason, refs = workspace_diff(rule, evidence)
+                    case "chapter_saved":
+                        verdict, reason, refs = chapter_saved(rule, evidence)
                     case "modules_empty":
                         verdict, reason, refs = modules_empty(evidence)
                     case _:

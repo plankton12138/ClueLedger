@@ -28,6 +28,7 @@ EVIDENCE_KEYS = {
     "preflight",
     "workspace_before",
     "workspace_after",
+    "chapters_after",
     "modules_after",
     "structure_text",
     "assistant_reply",

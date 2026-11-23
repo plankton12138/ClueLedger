@@ -225,6 +225,7 @@ class Archive:
         task: TaskRef | None = None,
         kind: RunKind | None = None,
         timing: RunTiming = "started",
+        newest_first: bool = False,
         offset: int = 0,
         limit: int = 50,
     ) -> tuple[RunSummary, ...]:
@@ -235,7 +236,11 @@ class Archive:
             and (kind is None or row.kind == kind)
             and (task is None or (row.task is not None and row.task.as_ref() == task))
         ]
-        return _page(sorted(rows, key=RunSummary._order_key), offset, limit)
+        return _page(
+            sorted(rows, key=RunSummary._order_key, reverse=newest_first and timing == "started"),
+            offset,
+            limit,
+        )
 
     def detail(self, run_id: str) -> RunSummary:
         return self._runs[run_id]
