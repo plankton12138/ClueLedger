@@ -5,7 +5,6 @@ from __future__ import annotations
 __all__ = [
     "AUTHORING_INSTRUCTIONS",
     "CANDIDATE_FLOW_INSTRUCTIONS",
-    "LEGACY_FILE_INSTRUCTIONS",
     "STORY_DESIGN_INSTRUCTIONS",
     "story_design_instructions",
 ]
@@ -81,9 +80,7 @@ AUTHORING_INSTRUCTIONS = """\
   `node_id`、`path`、`quote`（正文实际句子）、`observation`。
   一章多节点时分别提交；没有对应正文的节点不要绑定，也不要用整章开头代替。
 - 人物设定从已装模块中定位，用 `query_records` / `read_record` 读取；模块人物没有对应的文件路径。
-- `read_state` 只查询已有的章节状态与旧文件身份记录，不读取模块人物设定。没有记录是合法空结果，
-  不代表人物不存在；不要按人物姓名拼接路径反复查询。需要核对读者已知信息时读取对应章节原文；
-  尚无正文的新作品不要求先查身份状态才能写第一章。
+- 用 read_state 查询时间线、线索台账和专名。需要核对读者已知信息时，读取对应章节的原文。
 - 不确定有哪些文件时先 `list_files`；找具体文字用 `search_text`；看历史用 `git_log` / `git_diff`。
 - 文件路径以 `list_files` 返回的实际文件为准；新章使用 `正文/四位序号 标题.md`。
   模块用完整模块引用定位，不把模块名或条目名转换成作品文件路径。
@@ -123,15 +120,6 @@ AUTHORING_INSTRUCTIONS = """\
   模块怎么拆、条目怎么命名、已授权的人物细节都由你决定，不需要提问。
 - 保存未成功时不能声称完成；保留已生成内容，说明可继续处理的范围。
 - 以工具返回的实际结果说明哪些已保存、哪些已用于本作品、哪些仍未完成。
-"""
-
-LEGACY_FILE_INSTRUCTIONS = """\
-## 已存在的旧版文件
-本作品仍有未导入模块的旧版设定文件，目录中只列出实际存在的文件。
-- 旧文件仅作兼容来源；作者明确指定这些文件或要求沿用旧结构时才修改，不为新资料创建旧结构。
-- 涉及旧角色文件中的人物时，先读取其小传。
-- 旧文件用 `read_file` 读取；目录不等于全文。`read_state` 的人物身份只覆盖旧版角色小传，
-  先不带 `entity` 查看概览，再使用返回的确切 `path`，不套用模块人物姓名。
 """
 
 CANDIDATE_FLOW_INSTRUCTIONS = (

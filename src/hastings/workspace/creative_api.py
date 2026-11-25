@@ -14,7 +14,7 @@ from hastings.workspace.creative_assist import CreativeAssistInput, CreativeAssi
 from hastings.workspace.creative_candidates import CreativeCandidateStore
 from hastings.workspace.errors import WorkspaceError
 from hastings.workspace.service_hub import WorkspaceServices
-from hastings.workspace.state import RecentWorkspaces, conversation_root
+from hastings.workspace.state import RecentWorkspaces, workspace_state_root
 from hastings.workspace.writing_api_models import CreativeAssistRequest
 
 __all__ = ["create_creative_router"]
@@ -48,7 +48,7 @@ def create_creative_router(
     def workspace_service(workspace_id: str) -> CreativeAssistService:
         workspaces.get(workspace_id)
         workspace = workspaces.workspace(workspace_id)
-        state_root = conversation_root(workspaces.root, workspace_id)
+        state_root = workspace_state_root(workspaces.root, workspace_id)
         return CreativeAssistService(
             state_root=state_root,
             workspace=workspace,

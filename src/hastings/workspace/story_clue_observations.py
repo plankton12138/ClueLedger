@@ -9,7 +9,7 @@ from typing import Any
 
 from hastings.workspace.clue_models import ClueEntry
 from hastings.workspace.clue_store import ClueLedgerStore
-from hastings.workspace.disclosure import ObservedEvidence
+from hastings.workspace.evidence import ObservedEvidence
 from hastings.workspace.files import Workspace
 from hastings.workspace.story_store import StoryStore
 

@@ -51,7 +51,6 @@ function Workbench() {
   const archive = view === "archive";
   const oldIssues = view === "issues";
   const taskPage = !archive && !oldIssues && !chosenRun;
-  const [legacyLaunchOpen, setLegacyLaunchOpen] = useState(params.get("page") === "launch");
   const [launch, setLaunch] = useState<{ task: TaskKey; baseline?: string }>();
   const [taskOpen, setTaskOpen] = useState(false);
   const [issueOpen, setIssueOpen] = useState<{ runId?: string; node?: string } | null>(null);
@@ -70,14 +69,11 @@ function Workbench() {
   const scenario = taskDetail.data?.task.scenario;
   const recent = runOffset === 0 ? runs.items.find(run => run.execution_status === "running") ?? runs.items[0] : undefined;
 
-  const activeLaunch = launch ?? (legacyLaunchOpen && activeTask
-    ? { task: activeTask, baseline: params.get("baseline_id") ?? undefined } : undefined);
   function openLaunch(task: TaskKey, baseline?: string) {
     setLaunch({ task, baseline });
   }
   function closeLaunch() {
     setLaunch(undefined);
-    setLegacyLaunchOpen(false);
   }
   function showPage(offset: number) {
     navigate(archive
@@ -158,7 +154,7 @@ function Workbench() {
         </>}
       </main>
     </div>
-    <LaunchDrawer open={Boolean(activeLaunch)} selection={activeLaunch?.task ?? null} baseline={activeLaunch?.baseline} onClose={closeLaunch} />
+    <LaunchDrawer open={Boolean(launch)} selection={launch?.task ?? null} baseline={launch?.baseline} onClose={closeLaunch} />
     <TaskDrawer open={taskOpen} selection={activeTask} task={taskDetail} onClose={() => setTaskOpen(false)} />
     <IssueDrawer open={Boolean(issueOpen)} sourceRunId={issueOpen?.runId} sourceNode={issueOpen?.node}
       onClose={() => setIssueOpen(null)} onSaved={issues.refresh} />

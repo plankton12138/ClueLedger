@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 from hastings.identity import current_user_id
 from hastings.workspace.errors import WorkspaceError
 from hastings.workspace.operations import OperationStore
-from hastings.workspace.state import ConversationStore, RecentWorkspaces, conversation_root
+from hastings.workspace.state import ConversationStore, RecentWorkspaces, workspace_state_root
 
 if TYPE_CHECKING:
     from hastings.server.probe_ops import ProbeRunner
@@ -152,7 +152,7 @@ def create_operation_router(
         if not operation.workspace_id or not operation.conversation_id:
             return None
         workspaces.get(operation.workspace_id)
-        return ConversationStore(conversation_root(workspaces.root, operation.workspace_id))
+        return ConversationStore(workspace_state_root(workspaces.root, operation.workspace_id))
 
     def view(operation: Any) -> OperationView:
         return OperationView(**operation.as_view())

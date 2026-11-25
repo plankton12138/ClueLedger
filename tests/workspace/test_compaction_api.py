@@ -21,7 +21,7 @@ from hastings.server.file_app import create_workspace_app
 from hastings.server.model_limits import ModelCapacity, resolve_model_limits
 from hastings.server.provider_config import ProviderProfile
 from hastings.server.provider_runtime import ModelSnapshot
-from hastings.workspace.state import ConversationStore, RecentWorkspaces, conversation_root
+from hastings.workspace.state import ConversationStore, RecentWorkspaces, workspace_state_root
 from tau_agent.messages import AssistantMessage, TextContent
 from tau_agent.provider_events import AssistantDoneEvent, AssistantStartEvent
 
@@ -128,7 +128,7 @@ def _setup(tmp_path: Path, provider: Any) -> tuple[TestClient, ConversationStore
     )
     assert opened.status_code == 200
     workspace_id = str(opened.json()["id"])
-    store = ConversationStore(conversation_root(state_root, workspace_id))
+    store = ConversationStore(workspace_state_root(state_root, workspace_id))
     return client, store, workspace_id, _seed(store)
 
 

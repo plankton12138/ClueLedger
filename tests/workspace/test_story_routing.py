@@ -16,9 +16,10 @@ from hastings.server.file_app import create_workspace_app
 from hastings.server.provider_runtime import ModelSnapshot
 from hastings.workspace.errors import WorkspaceError
 from hastings.workspace.files import Workspace
+from hastings.workspace.git import GitRepo
 from hastings.workspace.materials import ContextRequest
 from hastings.workspace.service import TurnService, _explicit_prose_request
-from hastings.workspace.state import ConversationStore, RecentWorkspaces, conversation_root
+from hastings.workspace.state import ConversationStore, RecentWorkspaces, workspace_state_root
 from hastings.workspace.story_context import StoryRequest
 from hastings.workspace.story_models import StoryChangeSet
 from hastings.workspace.story_store import EMPTY_REVISION, MAIN_VARIANT_ID, StoryStore
@@ -86,7 +87,7 @@ def _service(
     library: ModuleLibrary | None = None,
 ) -> tuple[TurnService, Workspace]:
     workspace = Workspace.create(tmp_path / "book")
-    store = ConversationStore(conversation_root(tmp_path / "state", "w1"))
+    store = ConversationStore(workspace_state_root(tmp_path / "state", "w1"))
     service = TurnService(
         workspace,
         store,
@@ -318,7 +319,7 @@ def test_structure_task_hides_module_writes_and_sends_empty_plan(tmp_path: Path)
     provider = RoutingProvider([_text_turn("我先把线索和节点整理出来。")])
     service, _ = _service(tmp_path, provider)
     seeded_revision = _seed_started(
-        conversation_root(tmp_path / "state", "w1"), node_id="seed-arrive"
+        workspace_state_root(tmp_path / "state", "w1"), node_id="seed-arrive"
     )
 
     async def scenario() -> tuple[Any, list[dict[str, Any]]]:
@@ -488,7 +489,7 @@ def test_confirmation_binds_last_candidate_and_keeps_module_writes_closed(
         ]
     )
     service, _ = _service(tmp_path, provider)
-    _seed_started(conversation_root(tmp_path / "state", "w1"), node_id="seed-bind")
+    _seed_started(workspace_state_root(tmp_path / "state", "w1"), node_id="seed-bind")
 
     async def scenario() -> tuple[Any, list[dict[str, Any]]]:
         first = await service.accept("先讨论一下线索和调查", "k3", context=_story_context())
@@ -523,7 +524,7 @@ def test_confirmation_binds_last_candidate_and_keeps_module_writes_closed(
         if event["type"] == "run_finished" and event["turn_id"] == info.turn_id
     )
     assert finished["status"] == "completed"
-    variant = StoryStore(conversation_root(tmp_path / "state", "w1")).require_variant(
+    variant = StoryStore(workspace_state_root(tmp_path / "state", "w1")).require_variant(
         MAIN_VARIANT_ID
     )
     assert len(variant.clue_plans) == 1
@@ -535,7 +536,7 @@ def test_confirmation_binds_last_candidate_and_keeps_module_writes_closed(
 def test_confirmation_without_candidate_asks_and_does_not_write(tmp_path: Path) -> None:
     provider = RoutingProvider([_text_turn("你想写入哪一份？")])
     service, _ = _service(tmp_path, provider)
-    _seed_started(conversation_root(tmp_path / "state", "w1"), node_id="seed-clarify")
+    _seed_started(workspace_state_root(tmp_path / "state", "w1"), node_id="seed-clarify")
 
     async def scenario() -> tuple[Any, list[dict[str, Any]]]:
         info = await service.accept("就用这个", "k5", context=_story_context())
@@ -652,7 +653,7 @@ def test_structure_commit_completes_and_records_receipt(tmp_path: Path) -> None:
     story_receipt = next(item for item in operation.committed_receipts if item["kind"] == "story")
     assert story_receipt["change_id"] == committed["change_id"]
     assert story_receipt["labels"] == committed["labels"]
-    variant = StoryStore(conversation_root(tmp_path / "state", "w1")).require_variant(
+    variant = StoryStore(workspace_state_root(tmp_path / "state", "w1")).require_variant(
         MAIN_VARIANT_ID
     )
     assert len(variant.clue_plans) == 1
@@ -723,14 +724,14 @@ def test_continue_after_own_commit_uses_the_new_revision(tmp_path: Path) -> None
     ]
     assert finished and finished[-1]["status"] == "completed"
     assert resumed.generation > 1
-    variant = StoryStore(conversation_root(tmp_path / "state", "w1")).require_variant(
+    variant = StoryStore(workspace_state_root(tmp_path / "state", "w1")).require_variant(
         MAIN_VARIANT_ID
     )
     assert "n1" in variant.nodes
 
 
 def test_no_change_requires_a_real_read(tmp_path: Path) -> None:
-    state_root = conversation_root(tmp_path / "state", "w1")
+    state_root = workspace_state_root(tmp_path / "state", "w1")
     store = _seed_node(state_root)
     provider = RoutingProvider(
         [
@@ -883,43 +884,44 @@ def test_result_endpoint_returns_intent_and_story_receipt(tmp_path: Path) -> Non
         assert story["labels"] == ["节点「抵达」"]
 
 
-def test_plain_chat_resolves_story_and_stops_with_recoverable_draft(tmp_path: Path) -> None:
+def test_plain_chat_saves_structure_without_creating_a_legacy_graph(tmp_path: Path) -> None:
+    request = "根据现有模块生成构思"
+    structure = "## 铁律\n第三人称限制视角。\n\n## 结构\n主角发现矛盾。\n"
     provider = RoutingProvider(
         [
             _tool_turn(
                 ToolCall(
-                    id="prepare",
-                    name="update_story",
+                    id="scope",
+                    name="set_task_scope",
                     arguments={
-                        "mode": "prepare",
-                        "operations": [
-                            {
-                                "op": "add_node",
-                                "node": {"id": "n1", "title": "发现", "action": "发现矛盾"},
-                            }
-                        ],
+                        "mode": "edit",
+                        "summary": "保存全书结构",
+                        "authorization": request,
+                        "grants": [{"action": "create", "path": "STRUCTURE.md"}],
                     },
-                )
-            )
+                ),
+                ToolCall(id="write", name="write_structure", arguments={"text": structure}),
+            ),
+            _text_turn("已保存。"),
         ]
     )
-    service, _ = _service(tmp_path, provider)
-    service.max_turns = 4
+    service, workspace = _service(tmp_path, provider)
+    GitRepo(workspace.root).init()
 
     async def scenario() -> Any:
-        info = await service.accept("根据现有模块生成构思", "plain-create")
+        info = await service.accept(request, "plain-create")
         await service.wait(info.turn_id)
         return info
 
     info = asyncio.run(scenario())
     tools = provider.requests[0]["tools"]
-    assert "update_story" in tools and "prepare_module_changes" not in tools
-    # STRUCTURE.md 起步需要先登记确切写入范围；这不是另一个作者输入入口。
+    assert "write_structure" in tools
+    assert "update_story" not in tools
+    assert "prepare_module_changes" not in tools
     assert "set_task_scope" in tools
-    operation = service.operations.read(info.operation_id)
-    assert operation.status == "needs_attention"
-    assert operation.as_view()["capabilities"]["continue"]
-    assert service._restore_operation_info(operation).context.story.revision == "empty"
+    events = service.store.events(info.conversation_id)
+    assert events[-1]["status"] == "completed"
+    assert workspace.read("STRUCTURE.md").text == structure
     assert StoryStore(service.store.root).read().document is None
 
 
@@ -943,6 +945,7 @@ def test_unknown_tool_feedback_has_recovery_and_separate_author_summary(tmp_path
         ]
     )
     service, _ = _service(tmp_path, provider)
+    revision = _seed_started(service.store.root, node_id="n1")
 
     async def scenario() -> Any:
         info = await service.accept("根据现有模块生成构思", "unknown-tool")
@@ -978,4 +981,4 @@ def test_unknown_tool_feedback_has_recovery_and_separate_author_summary(tmp_path
     assert "[STORY_CHANGE_INVALID]" in field_event["summary"]
     assert "execution_budget" not in field_event["summary"]
     assert '"issues"' not in field_event["summary"]
-    assert StoryStore(service.store.root).read().document is None
+    assert StoryStore(service.store.root).require_variant(MAIN_VARIANT_ID).revision == revision

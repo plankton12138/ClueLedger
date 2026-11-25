@@ -20,7 +20,7 @@ from tests.workspace.test_compaction_api import _snapshot as _compact_snapshot
 from hastings.server.file_app import create_workspace_app
 from hastings.server.provider_runtime import ModelSnapshot
 from hastings.workspace.service import ProviderFactory
-from hastings.workspace.state import ConversationStore, RecentWorkspaces, conversation_root
+from hastings.workspace.state import ConversationStore, RecentWorkspaces, workspace_state_root
 from tau_agent.messages import AssistantMessage, TextContent, message_text
 from tau_agent.provider_events import (
     AssistantDoneEvent,
@@ -400,7 +400,7 @@ def test_compaction_joins_the_unified_operation_api(
     provider = SummaryProvider()
     client = client_factory(lambda: _compact_snapshot(provider))
     workspace_id = open_workspace(client, tmp_path)
-    store = ConversationStore(conversation_root(tmp_path / "state", workspace_id))
+    store = ConversationStore(workspace_state_root(tmp_path / "state", workspace_id))
     conversation_id = _seed(store)
 
     accepted = client.post(

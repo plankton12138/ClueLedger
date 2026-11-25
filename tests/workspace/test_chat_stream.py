@@ -27,7 +27,7 @@ from fastapi.testclient import TestClient
 
 from hastings.server.file_app import create_workspace_app
 from hastings.server.provider_runtime import ModelSnapshot
-from hastings.workspace.state import ConversationStore, RecentWorkspaces, conversation_root
+from hastings.workspace.state import ConversationStore, RecentWorkspaces, workspace_state_root
 from tau_agent.messages import (
     AssistantMessage,
     TextContent,
@@ -479,7 +479,7 @@ def test_same_tool_called_twice_is_paired_by_call_id(
                 _done(
                     [
                         ToolCall(id="c1", name="read_file", arguments={"path": CHAPTER}),
-                        ToolCall(id="c2", name="read_file", arguments={"path": "设定集/线索.md"}),
+                        ToolCall(id="c2", name="read_file", arguments={"path": "正文/0003 脚印.md"}),
                     ],
                     reason="toolUse",
                     stop_reason="toolUse",
@@ -497,7 +497,7 @@ def test_same_tool_called_twice_is_paired_by_call_id(
     finished = _of_type(events, "tool_finished")
     assert [event["tool_call_id"] for event in started] == ["c1", "c2"]
     assert [event["tool_call_id"] for event in finished] == ["c1", "c2"]
-    assert [event["args"]["path"] for event in finished] == ["正文/0001 雨夜.md", "设定集/线索.md"]
+    assert [event["args"]["path"] for event in finished] == ["正文/0001 雨夜.md", "正文/0003 脚印.md"]
     assert all(event["duration_ms"] >= 0 for event in finished)
 
 
@@ -749,7 +749,7 @@ def test_restart_rebuilds_unfinished_blocks_once(
     provider = FlowProvider([])
     client = client_factory(provider)
     workspace_id = _workspace(client, tmp_path)
-    store = ConversationStore(conversation_root(tmp_path / "state", workspace_id))
+    store = ConversationStore(workspace_state_root(tmp_path / "state", workspace_id))
     accepted = store.create_with_first_turn(text="写第一章", request_key="k1", turn_id="t_dead")
     conversation_id = accepted.conversation_id
     store.append_batch(
@@ -811,7 +811,7 @@ def test_interrupted_reply_is_replayed_once_in_context(
     provider = FlowProvider([_text_turn("接着写。")])
     client = client_factory(provider)
     workspace_id = _workspace(client, tmp_path)
-    store = ConversationStore(conversation_root(tmp_path / "state", workspace_id))
+    store = ConversationStore(workspace_state_root(tmp_path / "state", workspace_id))
     accepted = store.create_with_first_turn(text="写第一章", request_key="k1", turn_id="t_dead")
     conversation_id = accepted.conversation_id
     store.append_batch(

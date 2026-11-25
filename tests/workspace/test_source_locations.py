@@ -17,11 +17,11 @@ from hastings.workspace.clue_models import (
 )
 from hastings.workspace.clue_views import clue_detail
 from hastings.workspace.clues import ClueStore, publish_clues
-from hastings.workspace.disclosure import ObservedEvidence
 from hastings.workspace.errors import WorkspaceError
+from hastings.workspace.evidence import ObservedEvidence
 from hastings.workspace.files import Workspace
 from hastings.workspace.source_locations import resolve_source_location
-from hastings.workspace.state import ConversationStore, RecentWorkspaces, conversation_root
+from hastings.workspace.state import ConversationStore, RecentWorkspaces, workspace_state_root
 
 FIRST = "正文/0001 遗书.md"
 SECOND = "正文/0002 照片.md"
@@ -212,7 +212,7 @@ def test_http_source_identifier_boundary_and_no_model_calls(book, tmp_path):
     workspace, store, _ = book
     registry = RecentWorkspaces(tmp_path / "app")
     binding = registry.bind(workspace.root)
-    target = conversation_root(registry.root, binding.id)
+    target = workspace_state_root(registry.root, binding.id)
     target.mkdir(parents=True)
     (target / "clue-ledger.json").write_bytes(store.file.read_bytes())
     other = Workspace.create(tmp_path / "other")
@@ -241,7 +241,7 @@ def test_http_source_identifier_boundary_and_no_model_calls(book, tmp_path):
             == 404
         )
         # 未初始化作品的 GET 不创建状态目录。
-        assert not conversation_root(registry.root, other_binding.id).exists()
+        assert not workspace_state_root(registry.root, other_binding.id).exists()
 
 
 def test_precise_reference_structure_does_not_accept_client_facts():

@@ -22,16 +22,16 @@ from hastings.workspace.clue_store import ClueLedgerStore
 from hastings.workspace.clues import create_clue_identity
 from hastings.workspace.compaction import CompactionRecord, SummaryItem, summary_text
 from hastings.workspace.context import materials_section
-from hastings.workspace.disclosure import ObservedEvidence
 from hastings.workspace.errors import WorkspaceError
+from hastings.workspace.evidence import ObservedEvidence
 from hastings.workspace.files import Workspace
 from hastings.workspace.materials import ContextRequest, freeze_context
 from hastings.workspace.service import ProviderFactory
-from hastings.workspace.state import RecentWorkspaces, conversation_root
+from hastings.workspace.state import RecentWorkspaces, workspace_state_root
 
 FIRST = "正文/0001 遗书.md"
 SECOND = "正文/0002 照片.md"
-PLAN = "设定集/线索.md"
+PLAN = "正文/0003 脚印.md"
 QUOTE = "照片证明她看过背面。"
 SECOND_TEXT = f"# 照片\n\n林岚说她没看过信封。\n\n{QUOTE}\n"
 
@@ -264,7 +264,7 @@ def _client(tmp_path: Path) -> tuple[TestClient, str, Path]:
     )
     assert created.status_code == 200, created.text
     workspace_id = str(created.json()["id"])
-    return client, workspace_id, conversation_root(tmp_path / "app-state", workspace_id)
+    return client, workspace_id, workspace_state_root(tmp_path / "app-state", workspace_id)
 
 
 def test_http_reference_validation_and_draft_round_trip(tmp_path: Path, book):
@@ -419,7 +419,7 @@ def test_turn_with_reference_sends_reader_section(
         "/api/file-workspaces", json={"path": str(workspace.root), "create": False}
     )
     workspace_id = str(created.json()["id"])
-    root = conversation_root(registry.root, workspace_id)
+    root = workspace_state_root(registry.root, workspace_id)
     _seed(root, workspace)
     ledger = ClueLedgerStore(root).read().ledger
     assert ledger is not None

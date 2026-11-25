@@ -7,8 +7,8 @@ import pytest
 from hastings.workspace.clue_models import ClueCoverage, ClueEntry
 from hastings.workspace.clue_store import ClueLedgerStore
 from hastings.workspace.clue_views import clue_detail, clue_list
-from hastings.workspace.disclosure import ObservedEvidence
 from hastings.workspace.errors import WorkspaceError
+from hastings.workspace.evidence import ObservedEvidence
 from hastings.workspace.files import Workspace
 from hastings.workspace.source_locations import resolve_source_location
 

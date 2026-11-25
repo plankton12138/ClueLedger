@@ -22,7 +22,6 @@ import {
   PHASE_TONE,
   actionCounts,
   buildActivity,
-  hasLegacyEvents,
   formatDuration,
   type ActivityBand,
   type ActivityRow,
@@ -151,7 +150,6 @@ export default function ActivityPanel() {
   const scope = JSON.stringify(filters);
   const bands = useMemo(() => buildActivity(events), [events]);
   const counts = useMemo(() => actionCounts(bands), [bands]);
-  const legacy = useMemo(() => hasLegacyEvents(events), [events]);
   const peak = Math.max(1, ...counts.map(item => item.count));
 
   useEffect(() => {
@@ -277,9 +275,6 @@ export default function ActivityPanel() {
             <div className="sticky top-0 z-10 activity-columns gap-2 border-b border-[#e2dbc6] bg-[#fbf8ef] px-3 py-2 font-bold">
               <span>时间</span><span>类型</span><span>事件内容</span><span className="text-right">状态</span>
             </div>
-            {legacy && <p className="border-b border-[#e6d9b8] bg-[#fff4de] px-3 py-2 text-[12px] text-[#a1783b]">
-                这份索引由旧版本服务生成，只有摘要与状态。重启服务后会重建索引，显示动作标签、对象与耗时。
-              </p>}
             {before !== null && <Button className="m-3 px-3 py-1" disabled={loading}
               onClick={() => void older()}>加载更早记录</Button>}
             {events.length === 0 && <p className="p-6">{connection === "连接中" ? "正在读取记录…" : "没有符合条件的事件。"}</p>}

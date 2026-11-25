@@ -26,7 +26,7 @@ from hastings.server.model_connections import (
     ConnectionDraft,
     ModelConnectionService,
 )
-from hastings.server.model_limits import ModelCapacity, ModelLimitOverride
+from hastings.server.model_limits import ModelCapacity
 from hastings.server.model_thinking import ThinkingLevel
 from hastings.server.provider_catalog import ProviderApi, ProviderPreset
 from hastings.server.provider_config import AuthMethod, ModelSelection
@@ -82,7 +82,6 @@ class ConnectionView(BaseModel):
     #: ``ready`` 可调用、``expired`` 需要续期、``missing`` 没有凭据。
     auth_status: Literal["ready", "expired", "missing"]
     #: 按精确模型名保存的容量；未出现的模型按未知处理。
-    model_limits: dict[str, ModelLimitOverride] = Field(default_factory=dict)
     #: 服务商在模型列表里返回的容量；与作者手填的容量分开。
     model_metadata: dict[str, ModelCapacity] = Field(default_factory=dict)
 
@@ -251,7 +250,6 @@ def _config_view(view: ConfigView) -> ModelConfigView:
                 auth_provider=item.auth_provider,
                 account=item.account,
                 auth_status=item.auth_status,  # type: ignore[arg-type]
-                model_limits=dict(item.model_limits),
                 model_metadata=dict(item.model_metadata),
             )
             for item in view.connections

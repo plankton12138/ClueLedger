@@ -15,7 +15,7 @@ from hastings.server.file_app import create_workspace_app
 from hastings.workspace.clue_store import ClueLedgerStore
 from hastings.workspace.clues import create_clue_identity
 from hastings.workspace.files import Workspace
-from hastings.workspace.state import RecentWorkspaces, conversation_root
+from hastings.workspace.state import RecentWorkspaces, workspace_state_root
 
 FIRST = "正文/0001 遗书.md"
 SECOND = "正文/0002 照片.md"
@@ -58,7 +58,7 @@ def test_rename_keeps_clue_lineage(registry: RecentWorkspaces, tmp_path: Path) -
     created = client.post("/api/file-workspaces", json={"path": str(root), "create": True}).json()
     workspace_id = str(created["id"])
     workspace = _book(root)
-    store = ClueLedgerStore(conversation_root(registry.root, workspace_id))
+    store = ClueLedgerStore(workspace_state_root(registry.root, workspace_id))
     _seed(workspace, store)
     lineage = store.read().ledger
     assert lineage is not None
@@ -68,9 +68,9 @@ def test_rename_keeps_clue_lineage(registry: RecentWorkspaces, tmp_path: Path) -
     assert renamed.status_code == 200, renamed.text
     new_id = str(renamed.json()["workspace"]["id"])
     assert new_id != workspace_id
-    assert not conversation_root(registry.root, workspace_id).exists()
+    assert not workspace_state_root(registry.root, workspace_id).exists()
 
-    moved = ClueLedgerStore(conversation_root(registry.root, new_id)).read()
+    moved = ClueLedgerStore(workspace_state_root(registry.root, new_id)).read()
     assert moved.ledger is not None
     # 改名只换登记与目录，不换线索身份。
     assert moved.ledger.workspace_lineage == before
@@ -87,7 +87,7 @@ def test_delete_removes_clue_state_and_read_does_not_recreate(
     created = client.post("/api/file-workspaces", json={"path": str(root), "create": True}).json()
     workspace_id = str(created["id"])
     workspace = _book(root)
-    store = ClueLedgerStore(conversation_root(registry.root, workspace_id))
+    store = ClueLedgerStore(workspace_state_root(registry.root, workspace_id))
     _seed(workspace, store)
 
     removed = client.request(

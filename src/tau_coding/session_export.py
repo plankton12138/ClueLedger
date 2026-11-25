@@ -32,7 +32,6 @@ from tau_agent.session import (
     CustomEntry,
     CustomMessageEntry,
     LabelEntry,
-    LeafEntry,
     MessageEntry,
     ModelChangeEntry,
     SessionEntry,
@@ -190,11 +189,8 @@ def render_session_html(
         (entry.id for entry in reversed(visible_entries) if entry.id in active_path_ids),
         None,
     )
-    tree_entries: list[SessionEntry] = [
-        entry for entry in visible_entries if not isinstance(entry, LeafEntry)
-    ]
     labels_by_id = _resolved_labels(entry_list)
-    tree_html = _render_tree(tree_entries, active_path_ids, visible_active_leaf_id, labels_by_id)
+    tree_html = _render_tree(visible_entries, active_path_ids, visible_active_leaf_id, labels_by_id)
     details_html = _render_entry_details(visible_entries, active_path_ids, visible_active_leaf_id)
     source_html = f'<p class="source">Source: <code>{_escape(source)}</code></p>' if source else ""
     system_prompt_html = _render_system_prompt(system_prompt)
@@ -1110,10 +1106,7 @@ def _visible_export_entries(entries: list[SessionEntry]) -> list[SessionEntry]:
 
 
 def _active_leaf_id(entries: Sequence[SessionEntry]) -> str | None:
-    for entry in reversed(entries):
-        if not isinstance(entry, LeafEntry):
-            return entry.id
-    return None
+    return entries[-1].id if entries else None
 
 
 def _active_path_ids(entries: list[SessionEntry], active_leaf_id: str | None) -> set[str]:
@@ -1358,7 +1351,7 @@ def _render_entry_body(entry: SessionEntry) -> str:
         level = entry.thinking_level if entry.thinking_level is not None else "off"
         return f"<p>Thinking level changed to <code>{_escape(level)}</code>.</p>"
     if isinstance(entry, CompactionEntry):
-        boundary = entry.first_kept_entry_id or "unavailable (legacy compaction)"
+        boundary = entry.first_kept_entry_id or "unavailable"
         usage = (
             _render_block(
                 "Summary request usage",
@@ -1397,9 +1390,6 @@ def _render_entry_body(entry: SessionEntry) -> str:
             f'<p>{action} on <a href="#entry-{_attr(entry.target_id)}">'
             f"<code>{_escape(entry.target_id)}</code></a>.</p>"
         )
-    if isinstance(entry, LeafEntry):
-        leaf = entry.entry_id or "none"
-        return f"<p>Active leaf pointer: <code>{_escape(leaf)}</code></p>"
     if isinstance(entry, SessionInfoEntry):
         return (
             f"<p>Title: <strong>{_escape(entry.title or 'Untitled')}</strong></p>"
@@ -1636,8 +1626,6 @@ def _entry_title(entry: SessionEntry) -> str:
         return "Branch summary"
     if isinstance(entry, LabelEntry):
         return "Label"
-    if isinstance(entry, LeafEntry):
-        return "Leaf pointer"
     if isinstance(entry, SessionInfoEntry):
         return "Session info"
     if isinstance(entry, CustomEntry):
@@ -1664,8 +1652,6 @@ def _entry_preview(entry: SessionEntry) -> str:
         return _summarize_text(entry.summary)
     if isinstance(entry, LabelEntry):
         return entry.label or f"cleared {entry.target_id}"
-    if isinstance(entry, LeafEntry):
-        return entry.entry_id or "none"
     if isinstance(entry, SessionInfoEntry):
         return entry.title or entry.cwd or "session metadata"
     if isinstance(entry, CustomEntry):

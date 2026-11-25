@@ -13,10 +13,6 @@ export const evidenceLabels: Record<string, string> = {
   assistant_reply: "Agent 当轮公开回复", execution_error: "执行错误", preflight: "预检记录",
 };
 
-export function versionLabel(version: string) {
-  return version === "legacy-original" ? "历史原始版" : version === "legacy-current" ? "历史核对版" : version;
-}
-
 function property(value: unknown, key: string): unknown {
   return value != null && typeof value === "object" && Object.prototype.hasOwnProperty.call(value, key) ? (value as Rule)[key] : undefined;
 }
@@ -70,7 +66,7 @@ export function Evidence({ detail, version, change, reference, unbound }: {
       <label htmlFor="wb-evidence-version">证据版本</label>
       <select id="wb-evidence-version" value={version} onChange={e => change(e.target.value)}>
         <option value="">{unbound ? "请选择证据版本" : "当前证据"}</option>
-        {evidence_versions.map(v => <option key={v} value={v}>{versionLabel(v)}</option>)}
+        {evidence_versions.map(v => <option key={v} value={v}>{v}</option>)}
       </select>
     </>}
     <p className="muted">公开回复不等于落盘证明。未采集与已记录为空分开显示。</p>

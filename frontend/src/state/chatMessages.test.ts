@@ -598,16 +598,13 @@ describe("归并：工具与结果", () => {
     expect(tools).toHaveLength(1);
   });
 
-  it("旧记录的公开回复单独展示", () => {
+  it("缺少消息标识的事件不创建消息", () => {
     reset();
     const turns = fold([
       turnStarted(),
       next({ type: "assistant_message", turn_id: "t1", text: "旧版本的回复。" }),
     ]);
-    const item = turns[0]!.items[0]!;
-    if (item.kind !== "message") throw new Error("应为消息");
-    expect(item.message.id).toBe("legacy:2");
-    expect(publicText(item.message)).toBe("旧版本的回复。");
+    expect(turns[0]!.items).toEqual([]);
   });
 
   it("整轮结果与错误各自挂在轮次上", () => {

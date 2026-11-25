@@ -21,7 +21,7 @@ from hastings.server.file_app import create_workspace_app
 from hastings.workspace.clue_store import ClueLedgerStore
 from hastings.workspace.clues import create_clue_identity
 from hastings.workspace.files import Workspace
-from hastings.workspace.state import ConversationStore, RecentWorkspaces, conversation_root
+from hastings.workspace.state import ConversationStore, RecentWorkspaces, workspace_state_root
 
 ROOT = Path(__file__).resolve().parents[2]
 FIRST = "正文/0001 遗书.md"
@@ -85,7 +85,7 @@ def test_backup_copy_restores_workspace_and_state(tmp_path: Path) -> None:
     created = client.post("/api/file-workspaces", json={"path": str(root), "create": True}).json()
     workspace_id = str(created["id"])
     _book(root)
-    state_root = conversation_root(registry.root, workspace_id)
+    state_root = workspace_state_root(registry.root, workspace_id)
     store, clue_id = _ledger(state_root)
     conversation_id = _conversation(state_root)
     lineage = store.read().ledger
@@ -174,7 +174,7 @@ def test_prune_and_reregister_keeps_state(tmp_path: Path) -> None:
     created = client.post("/api/file-workspaces", json={"path": str(root), "create": True}).json()
     workspace_id = str(created["id"])
     _book(root)
-    state_root = conversation_root(registry.root, workspace_id)
+    state_root = workspace_state_root(registry.root, workspace_id)
     _, clue_id = _ledger(state_root)
 
     moved = tmp_path / "搬到别处"

@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from hastings.workspace.errors import WorkspaceError
-from hastings.workspace.files import BODY_DIR, SETTINGS_DIR, Workspace, is_managed_path
+from hastings.workspace.files import BODY_DIR, Workspace, is_managed_path
 
 __all__ = [
     "Change",
@@ -37,7 +37,7 @@ __all__ = [
 ]
 
 #: 参与版本记录的目录：只有正文与设定集，``.gitignore`` 等技术文件单独处理。
-MANAGED_DIRS = (BODY_DIR, SETTINGS_DIR)
+MANAGED_DIRS = (BODY_DIR,)
 
 GIT_TIMEOUT_SECONDS = 30
 
@@ -408,11 +408,7 @@ class GitRepo:
 
     def _managed_existing_paths(self) -> list[str]:
         catalog = Workspace(self.root).catalog()
-        return [
-            entry.path
-            for entry in (*catalog.chapters, *catalog.characters, *catalog.settings)
-            if entry.exists
-        ]
+        return [entry.path for entry in catalog.chapters if entry.exists]
 
     def _exec(self, *args: str) -> tuple[int, bytes, bytes]:
         command = ["git", *_CONFIG, "--literal-pathspecs", "-C", str(self.root), *args]

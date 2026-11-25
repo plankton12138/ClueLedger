@@ -23,7 +23,6 @@ from typing import Any, Literal, cast
 from hastings.library.bindings import AssemblyService
 from hastings.library.changes import ChangeEdit, ChangeOperation, ModuleChangeService
 from hastings.library.ids import source_path
-from hastings.library.imports import imported_paths
 from hastings.library.modules import ModuleLibrary
 from hastings.library.presets import spec
 from hastings.library.records import EntryDraft
@@ -92,21 +91,12 @@ from hastings.prompts.tools import (
     save_review_report_description,
 )
 from hastings.workspace.assembly import AssembledContext, Profile
-from hastings.workspace.character_states import (
-    CharacterStateStore,
-    build_roster,
-    roster_view,
-)
 from hastings.workspace.clues import (
     ClueStore,
     build_clues,
     clues_view,
 )
 from hastings.workspace.context import build_assembled_context
-from hastings.workspace.disclosure import (
-    DisclosureStore,
-    build_disclosure_state,
-)
 from hastings.workspace.errors import WorkspaceError
 from hastings.workspace.files import STRUCTURE_PATH, Workspace, is_managed_path, managed_kind
 from hastings.workspace.git import GitRepo
@@ -333,11 +323,7 @@ class RunContext:
                 ),
             )
         self.require_writable(f"task_scope:{operation.path}")
-        self.scope.require(
-            operation,
-            author_texts=self.author_messages,
-            module_content_available=self.library is not None,
-        )
+        self.scope.require(operation)
         if preflight is not None:
             preflight()
         self.materials.require_target_read(self.workspace, required_read)
@@ -458,9 +444,7 @@ def build_tools(
     mode: ToolMode = "write",
     review_targets: Sequence[str] = (),
     review_store: ReviewStore | None = None,
-    disclosure_store: DisclosureStore | None = None,
     glossary_store: GlossaryStore | None = None,
-    roster_store: CharacterStateStore | None = None,
     timeline_store: TimelineStore | None = None,
     clue_store: ClueStore | None = None,
 ) -> list[AgentTool]:
@@ -490,68 +474,31 @@ def build_tools(
         offset = _int_argument(arguments, "offset", default=1, minimum=1)
         limit = _int_argument(arguments, "limit", default=_LIST_DEFAULT_ENTRIES, minimum=1)
         catalog = workspace.catalog()
-        imported = imported_paths(workspace)
-        # 三块内容按「正文 → 固定设定 → 角色」排成一列再分页：返回结构不变，
-        # 超长作品也能用 offset 继续看，不会一次把整本书的条目塞回模型。
-        rows: list[tuple[str, dict[str, Any]]] = []
-        for entry in catalog.chapters:
-            rows.append(
-                (
-                    "chapters",
-                    {
-                        "path": entry.path,
-                        "display_title": entry.display_title,
-                        "title": entry.title,
-                        "chapter_number": entry.chapter_number,
-                        "chapter_type": entry.chapter_type,
-                        "size": entry.size,
-                    },
-                )
-            )
-        for entry in catalog.settings:
-            if not entry.exists or entry.path in imported:
-                continue
-            rows.append(
-                (
-                    "settings",
-                    {"path": entry.path, "title": entry.title, "exists": entry.exists},
-                )
-            )
-        for entry in catalog.characters:
-            if not entry.exists or entry.path in imported:
-                continue
-            rows.append(
-                (
-                    "characters",
-                    {
-                        "path": entry.path,
-                        "display_title": entry.display_title,
-                        "title": entry.title,
-                        "roles": list(entry.roles),
-                        "size": entry.size,
-                    },
-                )
-            )
-        groups: dict[str, list[dict[str, Any]]] = {
-            "chapters": [],
-            "settings": [],
-            "characters": [],
-        }
+        rows = [
+            {
+                "path": entry.path,
+                "display_title": entry.display_title,
+                "title": entry.title,
+                "chapter_number": entry.chapter_number,
+                "chapter_type": entry.chapter_type,
+                "size": entry.size,
+            }
+            for entry in catalog.chapters
+        ]
+        chapters: list[dict[str, Any]] = []
         used = 0
         taken = 0
-        for group, row in rows[offset - 1 : offset - 1 + limit]:
+        for row in rows[offset - 1 : offset - 1 + limit]:
             size = len(json.dumps(row, ensure_ascii=False))
             if used + size > LIST_RESULT_CHARS:
                 break
-            groups[group].append(row)
+            chapters.append(row)
             used += size
             taken += 1
         next_offset = offset + taken
         return _json(
             {
-                "chapters": groups["chapters"],
-                "settings": groups["settings"],
-                "characters": groups["characters"],
+                "chapters": chapters,
                 "offset": offset,
                 "total_entries": len(rows),
                 "next_offset": next_offset if next_offset <= len(rows) else None,
@@ -869,7 +816,6 @@ def build_tools(
         scope = run.scope.set_scope(
             draft,
             author_texts=run.author_messages,
-            module_content_available=run.library is not None,
         )
         # 范围是这一轮的实际权限记录：写进事件，界面与回读都按同一份内容展示。
         run.record("task_scope_set", scope.to_dict())
@@ -901,7 +847,6 @@ def build_tools(
             evidence_path=evidence_path,
             evidence=evidence,
             author_texts=run.author_messages,
-            module_content_available=run.library is not None,
         )
         run.record("task_scope_extended", scope.to_dict())
         return _json(scope.to_dict())
@@ -1151,6 +1096,7 @@ def build_tools(
         after_id = str(after).strip() if isinstance(after, str) and after.strip() else None
         revision = _text_argument(arguments, "expected_plan_revision")
         request_key = _text_argument(arguments, "request_key")
+
         from hastings.workspace.story_models import FORMAT_VERSION
 
         store = StoryStore(run.state_root, workspace, format_version=FORMAT_VERSION)
@@ -1837,7 +1783,7 @@ def build_tools(
         signal: ToolCancellationToken | None = None,
         on_update: ToolUpdateCallback | None = None,
     ) -> AgentToolResult:
-        """状态层查询：``domain`` 选域；``entity`` 只在身份与人物状态域里用。"""
+        """查询已经记录的时间线、线索台账或专有名词。"""
         del tool_call_id, signal, on_update
         chapter = run.state_chapter if mode == "write" else None
         if arguments.get("as_of_chapter") is not None:
@@ -1846,122 +1792,14 @@ def build_tools(
         if mode == "write" and chapter is None:
             chapter = 0
         at = {"as_of_chapter": chapter}
-        domain = arguments.get("domain") or "disclosure"
-        if domain == "roster":
-            return _json(roster_view(build_roster(workspace, roster_store, **at)))
+        domain = arguments.get("domain") or "timeline"
         if domain == "timeline":
             return _json(timeline_view(build_timeline(workspace, timeline_store, **at)))
         if domain == "clues":
             return _json(clues_view(build_clues(workspace, clue_store, **at)))
         if domain == "glossary":
             return _json(glossary_view(build_glossary(workspace, glossary_store, **at)))
-        if domain != "disclosure":
-            raise _input_error("domain", "只能是 disclosure / roster / timeline / clues / glossary")
-        snapshot = build_disclosure_state(workspace, disclosure_store, **at)
-        entity_path = arguments.get("entity")
-        if entity_path is not None and (not isinstance(entity_path, str) or not entity_path):
-            raise _input_error("entity", "必须是身份概览返回的单个 path；不带 entity 查看概览")
-        if not snapshot.entities:
-            return _json(
-                {
-                    "current_chapter": snapshot.current_chapter,
-                    "source": "legacy_character_files",
-                    "status": "not_recorded",
-                    "requested_entity": entity_path,
-                    "entities": [],
-                    "conflicts": [],
-                    "note": (
-                        "当前没有可查询的旧版人物身份记录；这不表示模块中的人物不存在。"
-                        "不要按姓名拼接旧路径重复查询。"
-                    ),
-                    "next_tools": ["query_records", "read_record"]
-                    if run.library is not None and mode in ("write", "review")
-                    else ["list_files", "read_file"],
-                }
-            )
-        if entity_path is None:
-            return _json(
-                {
-                    "current_chapter": snapshot.current_chapter,
-                    "source": "legacy_character_files",
-                    "entities": [
-                        {
-                            "path": entity.path,
-                            "name": entity.name,
-                            "surface": entity.surface,
-                            "revealed": [
-                                {"fact": item.fact, "chapter": item.chapter, "source": item.source}
-                                for item in entity.revealed
-                            ],
-                            "planned": [
-                                {"fact": item.fact, "chapter": item.chapter}
-                                for item in entity.planned
-                                if mode != "write"
-                            ],
-                        }
-                        for entity in snapshot.entities
-                    ],
-                    "conflicts": [
-                        {"name": conflict.name, "kind": conflict.kind, "detail": conflict.detail}
-                        for conflict in snapshot.conflicts
-                        if mode != "write"
-                    ],
-                }
-            )
-        assert isinstance(entity_path, str)
-        entity = next((item for item in snapshot.entities if item.path == entity_path), None)
-        if entity is None:
-            raise WorkspaceError(
-                code="STATE_NOT_FOUND",
-                where=f"state.read:{entity_path}",
-                why="这个路径没有旧版人物身份记录",
-                fix=(
-                    "先不带 entity 查询并使用返回的 path；"
-                    "模块人物设定用 query_records 和 read_record"
-                ),
-                details={
-                    "path": entity_path,
-                    "available_paths": [e.path for e in snapshot.entities],
-                },
-            )
-        entries = disclosure_store.entries() if disclosure_store is not None else ()
-        return _json(
-            {
-                "path": entity.path,
-                "name": entity.name,
-                "surface": entity.surface,
-                "aliases": list(entity.aliases),
-                "revealed": [
-                    {"fact": item.fact, "chapter": item.chapter, "source": item.source}
-                    for item in entity.revealed
-                ],
-                "upcoming": [
-                    {"fact": item.fact, "chapter": item.chapter}
-                    for item in entity.upcoming
-                    if mode != "write"
-                ],
-                "planned": [
-                    {"fact": item.fact, "chapter": item.chapter}
-                    for item in entity.planned
-                    if mode != "write"
-                ],
-                "record_status": entity.record_status,
-                "evidence": [
-                    {
-                        "fact": item.fact,
-                        "path": item.evidence.path,
-                        "start": item.evidence.start,
-                        "end": item.evidence.end,
-                        "quote": item.evidence.quote,
-                    }
-                    for item in entries
-                    if item.entity_path == entity.path
-                    and item.chapter <= snapshot.current_chapter
-                    and disclosure_store is not None
-                    and disclosure_store.status(workspace, item) == "valid"
-                ],
-            }
-        )
+        raise _input_error("domain", "只能是 timeline / clues / glossary")
 
     tools.append(
         AgentTool(
@@ -1973,11 +1811,7 @@ def build_tools(
                 "properties": {
                     "domain": {
                         "type": "string",
-                        "enum": ["disclosure", "roster", "timeline", "clues", "glossary"],
-                    },
-                    "entity": {
-                        "type": "string",
-                        "description": prompt_tools.READ_STATE_ENTITY_PARAM_DESCRIPTION,
+                        "enum": ["timeline", "clues", "glossary"],
                     },
                     "as_of_chapter": {
                         "type": "integer",
@@ -2173,48 +2007,6 @@ def build_tools(
                     details={"entry_id": entry_id},
                 )
             return _json(detail)
-
-        async def search_module_library(
-            tool_call_id: str,
-            arguments: Mapping[str, JSONValue],
-            signal: ToolCancellationToken | None = None,
-            on_update: ToolUpdateCallback | None = None,
-        ) -> AgentToolResult:
-            del tool_call_id, signal, on_update
-            scope = run.scope.current
-            if scope is None or not scope.draft.library_search:
-                raise WorkspaceError(
-                    code="MODULE_ACCESS_DENIED",
-                    where="tools.search_module_library",
-                    why="作者还没有明确要求从全局模块库查找",
-                    fix="先按作者原话登记 library_search；搜索不等于装入或改库",
-                )
-            if run.library is None:
-                raise WorkspaceError(
-                    code="MODULE_ACCESS_DENIED",
-                    where="tools.search_module_library",
-                    why="这一轮没有可用的模块库",
-                    fix="确认应用已配置模块库后再搜索",
-                )
-            kind = _optional_text_argument(arguments, "kind")
-            text = _optional_text_argument(arguments, "query")
-            page = run.library.modules(
-                kind=kind or None,
-                q=text,
-                cursor=_optional_text_argument(arguments, "cursor") or None,
-                limit=_int_argument(arguments, "limit", default=20, minimum=1),
-                include_deleted=False,
-            )
-            run.record(
-                "module_library_searched",
-                {
-                    "query": text,
-                    "kind": kind,
-                    "total": int(str(page.get("total") or 0)),
-                    "returned": len(cast(list[object], page.get("items") or [])),
-                },
-            )
-            return _json(page)
 
         async def read_library_record(
             tool_call_id: str,
@@ -3559,9 +3351,7 @@ def build_turn_assembly(
     style: str = "",
     ledger: str = "",
     instructions: str = "",
-    disclosure_store: DisclosureStore | None = None,
     glossary_store: GlossaryStore | None = None,
-    roster_store: CharacterStateStore | None = None,
     timeline_store: TimelineStore | None = None,
     clue_store: ClueStore | None = None,
     as_of_chapter: int | None = None,
@@ -3586,9 +3376,7 @@ def build_turn_assembly(
         style=style,
         ledger=ledger,
         instructions=instructions or _instructions_for(mode),
-        disclosure_store=disclosure_store,
         glossary_store=glossary_store,
-        roster_store=roster_store,
         timeline_store=timeline_store,
         clue_store=clue_store,
     )
@@ -3647,9 +3435,7 @@ def prepare_request_inputs(
     mode: ToolMode = "write",
     review_targets: Sequence[str] = (),
     review_store: ReviewStore | None = None,
-    disclosure_store: DisclosureStore | None = None,
     glossary_store: GlossaryStore | None = None,
-    roster_store: CharacterStateStore | None = None,
     timeline_store: TimelineStore | None = None,
     clue_store: ClueStore | None = None,
     assembly: AssembledContext | None = None,
@@ -3668,9 +3454,7 @@ def prepare_request_inputs(
         materials=materials,
         ideas=ideas,
         modules=modules,
-        disclosure_store=disclosure_store,
         glossary_store=glossary_store,
-        roster_store=roster_store,
         timeline_store=timeline_store,
         clue_store=clue_store,
     )
@@ -3680,9 +3464,7 @@ def prepare_request_inputs(
         mode=mode,
         review_targets=review_targets,
         review_store=review_store,
-        disclosure_store=disclosure_store,
         glossary_store=glossary_store,
-        roster_store=roster_store,
         timeline_store=timeline_store,
         clue_store=clue_store,
     )
@@ -4014,9 +3796,7 @@ def build_harness(
     mode: ToolMode = "write",
     review_targets: Sequence[str] = (),
     review_store: ReviewStore | None = None,
-    disclosure_store: DisclosureStore | None = None,
     glossary_store: GlossaryStore | None = None,
-    roster_store: CharacterStateStore | None = None,
     timeline_store: TimelineStore | None = None,
     clue_store: ClueStore | None = None,
     assembly: AssembledContext | None = None,
@@ -4038,9 +3818,7 @@ def build_harness(
         mode=mode,
         review_targets=review_targets,
         review_store=review_store,
-        disclosure_store=disclosure_store,
         glossary_store=glossary_store,
-        roster_store=roster_store,
         timeline_store=timeline_store,
         clue_store=clue_store,
         assembly=assembly,

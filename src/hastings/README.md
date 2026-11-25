@@ -21,11 +21,11 @@ Hastings 提供悬疑小说写作工作台。默认启动是 0.7 工作区：作
 | Git 历史、提交与撤销 | `workspace/git.py` | [Git 历史](../../dev-notes/versions/v0.4/modules/git-history.md)，受管路径见[当前文件规则](../../dev-notes/versions/v0.5/modules/file-workspace.md) |
 | 一轮请求的受理、执行与记录 | `workspace/service.py` | [写作 Agent 与对话](../../dev-notes/versions/v0.4/modules/agent-and-chat.md)，回复展示见[对话展示](../../dev-notes/versions/v0.5/modules/chat-display.md) |
 | 模型增量到会话事件的桥接、合批与中断修复 | `workspace/chat_stream.py` | [对话展示与流式回复](../../dev-notes/versions/v0.5/modules/chat-display.md) |
-| 章序、章节显示名与人物身份标签的解析和写入检查 | `workspace/metadata.py` | [文件工作区与角色小传](../../dev-notes/versions/v0.5/modules/file-workspace.md) |
+| 章序和章节显示名解析 | `workspace/metadata.py` | [文件工作区](../../dev-notes/versions/v0.5/modules/file-workspace.md) |
 | 文件工具与系统提示 | `workspace/agent.py`、`prompts/` | [人物按需读取与文件工具](../../dev-notes/versions/v0.5/modules/file-workspace.md) |
 | 发送给模型的提示词文本 | `prompts/` | 系统提示、一次性任务提示、工具用途与分栏说明都在这里；业务代码只决定装什么，不写文案 |
 | 材料来源、读取区间、受理快照与有界输出 | `workspace/materials.py` | [V06-A1 读取与材料基础](../../dev-notes/versions/v0.6/notes/V06-A1-materials.md)、[V06-A2 可选参考闭环](../../dev-notes/versions/v0.6/notes/V06-A2-references.md) |
-| 章节索引的生成、发布与状态 | `workspace/chapter_index.py` | [V06-A3 章节索引](../../dev-notes/versions/v0.6/notes/V06-A3-chapter-index.md) |
+| 章节索引投影与证据 | `workspace/story_index.py` | [版本 1.2 实现](../../dev-notes/versions/v1.2/notes/implementation.md) |
 | 构思、方案隔离、来源与成组提交 | `workspace/story_models.py`、`workspace/story_store.py`、`workspace/story_changes.py` | [当前实现与验收](../../dev-notes/versions/v1.0.1/notes/P7-implementation-and-acceptance.md) |
 | 采用的授权、范围、关系与实际时间 | `workspace/story_adoption.py`、`workspace/story_authorization.py`、`workspace/story_tools.py` | [授权与采用修复](../../dev-notes/versions/v1.0.1/notes/2026-10-30-authorization-adoption-fixes.md) |
 | 试读输入、可见性与已公开正文 | `workspace/story_context.py` | [授权与采用修复](../../dev-notes/versions/v1.0.1/notes/2026-10-30-authorization-adoption-fixes.md) |

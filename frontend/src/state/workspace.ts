@@ -41,7 +41,7 @@ import { useModuleLibraryStore } from "./moduleLibrary";
 import { usePagePositions } from "./pagePositions";
 import { useWritingStore } from "./writing";
 
-const EMPTY_CATALOG: Catalog = { chapters: [], characters: [], settings: [] };
+const EMPTY_CATALOG: Catalog = { chapters: [] };
 
 interface WorkspaceStore {
   ready: boolean;
@@ -365,7 +365,7 @@ export const useWorkspaceStore = create<WorkspaceStore>()((set, get) => ({
       // 外部编辑后回读当前文件；文件已不存在时清空选择。
       const path = get().selectedPath;
       if (path) {
-        const stillThere = [...catalog.chapters, ...catalog.characters, ...catalog.settings].some(
+        const stillThere = catalog.chapters.some(
           (entry) => entry.path === path && entry.exists,
         );
         // 用户刚点的文章还在读（openingPath 指向另一篇）时，这次回读不能顶掉它。

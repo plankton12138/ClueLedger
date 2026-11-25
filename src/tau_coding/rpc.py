@@ -677,9 +677,7 @@ def _session_stats_wire(session: RpcSession) -> dict[str, JSONValue]:
     }
 
 
-def _entry_wire(entry: SessionEntry, provider_name: str) -> dict[str, JSONValue] | None:
-    if entry.type == "leaf":
-        return None
+def _entry_wire(entry: SessionEntry, provider_name: str) -> dict[str, JSONValue]:
     timestamp = datetime.fromtimestamp(entry.timestamp, tz=UTC)
     base: dict[str, JSONValue] = {
         "type": entry.type,
@@ -742,17 +740,14 @@ def _entry_wire(entry: SessionEntry, provider_name: str) -> dict[str, JSONValue]
 
 
 def _tree_wire(entries: tuple[SessionEntry, ...], provider_name: str) -> list[JSONValue]:
-    visible = tuple(entry for entry in entries if entry.type != "leaf")
     children: dict[str | None, list[SessionEntry]] = {}
-    ids = {entry.id for entry in visible}
-    for entry in visible:
+    ids = {entry.id for entry in entries}
+    for entry in entries:
         parent = entry.parent_id if entry.parent_id in ids else None
         children.setdefault(parent, []).append(entry)
 
     def build(entry: SessionEntry) -> dict[str, JSONValue]:
         projected = _entry_wire(entry, provider_name)
-        if projected is None:
-            raise AssertionError("Leaf entries must be filtered before tree projection")
         return {
             "entry": projected,
             "children": [build(child) for child in children.get(entry.id, [])],

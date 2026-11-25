@@ -4,12 +4,12 @@ import sys
 from pathlib import Path
 
 from hastings.workspace.operations import Operation, OperationStore
-from hastings.workspace.state import ConversationStore, conversation_root
+from hastings.workspace.state import ConversationStore, workspace_state_root
 from hastings.workspace.story_drafts import StoryDraftStore
 from hastings.workspace.story_models import StoryVariant
 
 state, wid = Path(sys.argv[1]), sys.argv[2]
-root = conversation_root(state, wid)
+root = workspace_state_root(state, wid)
 store = ConversationStore(root)
 info = store.create_with_first_turn(text="创建构思", request_key="fixture", turn_id="t-review")
 # 同一状态目录会被多次运行复用；操作标识带作品 id，避免上一轮的任务挡住这一轮。

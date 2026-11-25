@@ -31,7 +31,7 @@ from hastings.workspace.revision_apply import (
 from hastings.workspace.revision_diff import active_hunk_ids
 from hastings.workspace.revision_store import RevisionStore, sync_chapter_revisions
 from hastings.workspace.service_hub import WorkspaceServices
-from hastings.workspace.state import ConversationStore, RecentWorkspaces, conversation_root
+from hastings.workspace.state import ConversationStore, RecentWorkspaces, workspace_state_root
 from hastings.workspace.story_clue_commit import prepare_clue_undo
 from hastings.workspace.story_index_jobs import IndexAnalysisService, IndexJobStore
 from hastings.workspace.story_models import FORMAT_VERSION
@@ -151,12 +151,12 @@ def create_story_router(
 
         def conversation_seq(conversation_id: str) -> str | None:
             """会话依赖按受理时的事件序号核对：有更新事件即视为变化。"""
-            store = ConversationStore(conversation_root(workspaces.root, workspace_id))
+            store = ConversationStore(workspace_state_root(workspaces.root, workspace_id))
             events = store.events(conversation_id)
             return str(events[-1]["seq"]) if events else "0"
 
         return StoryStore(
-            conversation_root(workspaces.root, workspace_id),
+            workspace_state_root(workspaces.root, workspace_id),
             workspaces.workspace(workspace_id),
             library=hub.library if hub is not None else None,
             conversation_seq=conversation_seq,
@@ -214,7 +214,7 @@ def create_story_router(
             change_id=change_id,
             request_key=request_key,
             prepare_joint=prepare_clue_undo(
-                conversation_root(workspaces.root, workspace_id),
+                workspace_state_root(workspaces.root, workspace_id),
                 variant_id=record.variant_id,
                 inverse_ledger=list(record.inverse_ledger),
             ),
@@ -234,7 +234,7 @@ def create_story_router(
         store = writing_store_for(workspace_id)
         workspace = workspaces.workspace(workspace_id)
         variant = store.read().variant(MAIN_VARIANT_ID)
-        jobs = IndexJobStore(conversation_root(workspaces.root, workspace_id))
+        jobs = IndexJobStore(workspace_state_root(workspaces.root, workspace_id))
         support = ModelSupportView(
             available=False, disabled_reason="当前没有可用模型", supported_assists=[]
         )
@@ -334,7 +334,7 @@ def create_story_router(
         workspace = workspaces.workspace(workspace_id)
         if body.candidate_id is not None:
             candidate = CreativeCandidateStore(
-                conversation_root(workspaces.root, workspace_id)
+                workspace_state_root(workspaces.root, workspace_id)
             ).read(body.candidate_id)
             if candidate.status != "ready":
                 raise WorkspaceError(
@@ -378,7 +378,7 @@ def create_story_router(
             plan = variant.chapter(chapter_id)
             if plan is not None:
                 service = IndexAnalysisService(
-                    state_root=conversation_root(workspaces.root, workspace_id),
+                    state_root=workspace_state_root(workspaces.root, workspace_id),
                     workspace=workspace,
                     provider_factory=hub.provider_factory,
                 )
@@ -435,7 +435,7 @@ def create_story_router(
             variant, plan, path=plan.prose_path, text=view.text, digest=view.digest
         )
         service = IndexAnalysisService(
-            state_root=conversation_root(workspaces.root, workspace_id),
+            state_root=workspace_state_root(workspaces.root, workspace_id),
             workspace=workspace,
             provider_factory=hub.provider_factory,
         )
@@ -455,7 +455,7 @@ def create_story_router(
         """确认一条索引候选入账；联合提交创建信息线、信息变化与绑定。"""
         store = writing_store_for(workspace_id)
         workspace = workspaces.workspace(workspace_id)
-        jobs = IndexJobStore(conversation_root(workspaces.root, workspace_id))
+        jobs = IndexJobStore(workspace_state_root(workspaces.root, workspace_id))
         result = confirm_index_candidate(
             store,
             workspace,
@@ -569,7 +569,7 @@ def create_story_router(
     def put_style(workspace_id: str, body: StyleSaveRequest) -> dict[str, Any]:
         """作者直接保存整份写作约定；同键同内容返回原回执。"""
         workspace = workspaces.workspace(workspace_id)
-        state_root = conversation_root(workspaces.root, workspace_id)
+        state_root = workspace_state_root(workspaces.root, workspace_id)
         request_log = state_root / "story" / "style-requests.json"
         text_digest = hashlib.sha256(body.text.encode("utf-8")).hexdigest()
         if body.request_key:
@@ -620,7 +620,7 @@ def create_story_router(
             )
         workspace = workspaces.workspace(workspace_id)
         service = RevisionAnalysisService(
-            state_root=conversation_root(workspaces.root, workspace_id),
+            state_root=workspace_state_root(workspaces.root, workspace_id),
             workspace=workspace,
             provider_factory=hub.provider_factory,
             library=hub.library,
@@ -639,7 +639,7 @@ def create_story_router(
         """分析状态与判断；作者刷新后从原回执继续查看。"""
         workspace = workspaces.workspace(workspace_id)
         service = RevisionAnalysisService(
-            state_root=conversation_root(workspaces.root, workspace_id),
+            state_root=workspace_state_root(workspaces.root, workspace_id),
             workspace=workspace,
             library=hub.library if hub is not None else None,
         )
@@ -651,7 +651,7 @@ def create_story_router(
     ) -> dict[str, Any]:
         """把作者确认的写作约定建议写回 `STYLE.md`。"""
         workspace = workspaces.workspace(workspace_id)
-        state_root = conversation_root(workspaces.root, workspace_id)
+        state_root = workspace_state_root(workspaces.root, workspace_id)
         service = RevisionAnalysisService(
             state_root=state_root,
             workspace=workspace,
@@ -712,7 +712,7 @@ def create_story_router(
     ) -> dict[str, Any]:
         """把作者勾选的结构建议写入 `STRUCTURE.md`；应用前再核对一次结构指纹。"""
         workspace = workspaces.workspace(workspace_id)
-        state_root = conversation_root(workspaces.root, workspace_id)
+        state_root = workspace_state_root(workspaces.root, workspace_id)
         result = apply_structure_decisions(
             RevisionAnalysisStore(state_root),
             workspace,
@@ -743,7 +743,7 @@ def create_story_router(
                 fix="在设置中检查模块库位置后重试",
             )
         workspace = workspaces.workspace(workspace_id)
-        state_root = conversation_root(workspaces.root, workspace_id)
+        state_root = workspace_state_root(workspaces.root, workspace_id)
         result = apply_module_decisions(
             RevisionAnalysisStore(state_root),
             workspace,

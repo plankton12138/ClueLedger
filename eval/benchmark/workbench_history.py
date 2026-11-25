@@ -1,27 +1,11 @@
-"""Read the known historical T01 bundle without altering its files."""
+"""评测证据与运行追踪的公开视图。"""
 
 from __future__ import annotations
 
-import json
-import re
 from datetime import datetime
-from html import unescape
-from pathlib import Path
 from typing import Any
 
-from eval.benchmark.evaluate import read_json
-
 JsonObject = dict[str, Any]
-BASELINE_ID = "t_21a1fb49"
-RERUN_ID = "t_b325361d"
-PROVIDER_ID = "t_cdb19dd4"
-REGRESSION_ID = "t_49808196"
-LEGACY_DIRS = {
-    PROVIDER_ID: "01-provider-error",
-    BASELINE_ID: "02-completed",
-    RERUN_ID: "03-postfix",
-    REGRESSION_ID: "03-postfix",
-}
 EVIDENCE_KEYS = {
     "task_id",
     "task_revision",
@@ -57,118 +41,6 @@ TRACE_KEYS = {
 
 def evidence_view(data: JsonObject) -> JsonObject:
     return {key: value for key, value in data.items() if key in EVIDENCE_KEYS}
-
-
-class Legacy:
-    def __init__(self, root: Path, run_id: str) -> None:
-        self.root = root
-        self.run_id = run_id
-        self.directory = LEGACY_DIRS.get(run_id)
-
-    def _file(self, name: str, *, root: bool = False) -> Path | None:
-        if self.directory is None:
-            return None
-        path = self.root / name if root else self.root / self.directory / name
-        if path.is_file() and path.resolve().is_relative_to(self.root.resolve()):
-            return path
-        return None
-
-    def _json(self, name: str) -> Any:
-        path = self._file(name)
-        return json.loads(path.read_bytes()) if path else None
-
-    def evidence(self, version: str | None = None) -> JsonObject | None:
-        if version not in (None, "legacy-current", "legacy-original"):
-            return None
-        if self.run_id == REGRESSION_ID:
-            data = self._json("prose-regression.json") if version != "legacy-original" else None
-        else:
-            data = self._json(
-                "evidence-original.json" if version == "legacy-original" else "evidence.json"
-            )
-        if not isinstance(data, dict):
-            return None
-        run = data.get("run")
-        if isinstance(run, dict) and run.get("turn_id") == self.run_id:
-            if self.run_id == REGRESSION_ID:
-                path = self._file("prose-chapter.md")
-                if path:
-                    data["prose_text"] = path.read_text(encoding="utf-8")
-            return data
-        return None
-
-    def versions(self) -> list[str]:
-        return [v for v in ("legacy-original", "legacy-current") if self.evidence(v) is not None]
-
-    def report(self) -> JsonObject | None:
-        if self.run_id == REGRESSION_ID or self.evidence() is None:
-            return None
-        data = self._json("report-reviewed.json" if self.run_id == BASELINE_ID else "report.json")
-        return data if isinstance(data, dict) else None
-
-    def review(self) -> JsonObject | None:
-        path = self._file("human-bound.json") if self.run_id == BASELINE_ID else None
-        return read_json(path) if path else None
-
-    def milestones(self) -> list[JsonObject]:
-        if self.run_id != BASELINE_ID or not self._file("trace.html", root=True):
-            return []
-        return [
-            {
-                "type": "warning",
-                "summary": "首次取证漏读已保存的 STRUCTURE.md；原始快照缺少该文件。",
-            },
-            {
-                "type": "evidence",
-                "summary": "从磁盘重读 STRUCTURE.md，补证后在同一轮重判，没有重新执行 Agent。",
-            },
-            {"type": "review", "summary": "两项代码检查及三项人工语义检查通过。"},
-        ]
-
-    def trace(self) -> list[JsonObject]:
-        if self.run_id == RERUN_ID:
-            data = self._json("trace-events.json")
-            return data if isinstance(data, list) else []
-        if self.run_id == REGRESSION_ID:
-            data = self.evidence()
-            return data.get("trace", []) if data else []
-        path = self._file("trace.html", root=True)
-        if not path or self.run_id not in (PROVIDER_ID, BASELINE_ID):
-            return []
-        text = path.read_text(encoding="utf-8")
-        anchors = (
-            ("first-turn", "provider-error")
-            if self.run_id == PROVIDER_ID
-            else (
-                "second-turn",
-                "read-scope",
-                "write-rejected",
-                "file-saved",
-                "round-complete",
-                "model-spans",
-                "model-2",
-                "model-3",
-                "model-4",
-                "model-5",
-            )
-        )
-        events = {}
-        for anchor in anchors:
-            match = re.search(rf'<details id="{anchor}"[^>]*>(.*?)</details>', text, re.S)
-            if not match:
-                continue
-            for source in re.findall(r"<pre>(.*?)</pre>", match[1], re.S):
-                try:
-                    rows = json.loads(unescape(source))
-                except ValueError:
-                    continue
-                for row in rows if isinstance(rows, list) else [rows]:
-                    if not isinstance(row, dict) or not isinstance(row.get("seq"), int):
-                        continue
-                    if anchor == "write-rejected" and row.get("ok") is False:
-                        row["code"] = "STRUCTURE_MARKER_REQUIRED"
-                    events[row["seq"]] = row
-        return list(events.values())
 
 
 def _instant(value: Any) -> datetime | None:

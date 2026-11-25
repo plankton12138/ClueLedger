@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from hastings.workspace.idea_activity import IdeaActivityIndex
 from hastings.workspace.ideas import IdeaStore, IdeaUseDraft
-from hastings.workspace.state import RecentWorkspaces, conversation_root
+from hastings.workspace.state import RecentWorkspaces, workspace_state_root
 
 __all__ = ["create_ideas_router"]
 
@@ -83,9 +83,8 @@ def create_ideas_router(workspaces: RecentWorkspaces) -> APIRouter:
         deleted: bool = False,
         cursor: str | None = None,
         limit: int = 20,
-        order: Literal["created", "updated"] = "updated",
+        order: Literal["created", "updated"] = "created",
     ) -> dict[str, object]:
-        # 新界面显式传 created；默认 updated 保持旧客户端行为。
         return store_for(workspace_id).list(
             q=q, deleted=deleted, cursor=cursor, limit=limit, order=order
         )
@@ -156,7 +155,7 @@ def create_ideas_router(workspaces: RecentWorkspaces) -> APIRouter:
         store_for(workspace_id).get(idea_id)
         index = IdeaActivityIndex(
             workspaces.workspace(workspace_id),
-            conversation_root(workspaces.root, workspace_id),
+            workspace_state_root(workspaces.root, workspace_id),
         )
         return index.page(idea_id, cursor=cursor, limit=limit)
 

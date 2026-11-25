@@ -125,11 +125,6 @@ class SessionManager:
     def __init__(self, paths: TauPaths | None = None) -> None:
         self.paths = paths or TauPaths()
 
-    @property
-    def index_path(self) -> Path:
-        """Return the legacy global session metadata index path."""
-        return self.paths.sessions_dir / "index.jsonl"
-
     def project_index_path(self, cwd: Path) -> Path:
         """Return the session metadata index path for a project cwd."""
         return self.paths.project_session_dir(cwd) / "index.jsonl"
@@ -139,7 +134,7 @@ class SessionManager:
 
         When `cwd` is provided, only sessions for that resolved working directory
         are returned. Without `cwd`, records are aggregated across project
-        indexes and the legacy global index.
+        indexes.
         """
         records = self._read_project_records(cwd) if cwd is not None else self._read_all_records()
         return sorted(records, key=lambda record: record.updated_at, reverse=True)
@@ -342,15 +337,10 @@ class SessionManager:
         return records
 
     def _read_project_records(self, cwd: Path) -> list[CodingSessionRecord]:
-        resolved_cwd = cwd.resolve()
-        records = self._read_index(self.project_index_path(resolved_cwd))
-        records.extend(
-            record for record in self._read_index(self.index_path) if record.cwd == resolved_cwd
-        )
-        return _deduplicate_records(records)
+        return self._read_index(self.project_index_path(cwd.resolve()))
 
     def _read_all_records(self) -> list[CodingSessionRecord]:
-        records = self._read_index(self.index_path)
+        records: list[CodingSessionRecord] = []
         for index_path in self.paths.sessions_dir.glob("*/index.jsonl"):
             records.extend(self._read_index(index_path))
         return _deduplicate_records(records)

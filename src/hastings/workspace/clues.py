@@ -40,8 +40,8 @@ from hastings.prompts.sections import (
 from hastings.workspace.assembly import Exclusion
 from hastings.workspace.clue_models import ClueEntry, ClueIdentity, ClueLedger, ClueStatus
 from hastings.workspace.clue_store import ClueLedgerStore, new_id
-from hastings.workspace.disclosure import EntryStatus, check_evidence
 from hastings.workspace.errors import WorkspaceError
+from hastings.workspace.evidence import EntryStatus, check_evidence
 from hastings.workspace.files import Workspace
 from hastings.workspace.state_store import current_chapter
 

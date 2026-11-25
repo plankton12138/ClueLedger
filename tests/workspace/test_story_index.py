@@ -17,8 +17,8 @@ from pathlib import Path
 
 import pytest
 
-from hastings.workspace.disclosure import ObservedEvidence
 from hastings.workspace.errors import WorkspaceError
+from hastings.workspace.evidence import ObservedEvidence
 from hastings.workspace.files import Workspace
 from hastings.workspace.git import GitRepo
 from hastings.workspace.story_index import (

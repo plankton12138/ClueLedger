@@ -66,7 +66,6 @@ export default function ModuleLibraryPage({onClose}:{onClose:()=>void}) {
         {!creating&&selected.size>0&&<Button variant="danger" size="compact" busy={store.busy} onClick={()=>setBatchDeleting(true)}>删除所选（{selected.size}）</Button>}
         <details className="library-more"><summary>更多</summary><div className="library-more-content">
           <Button size="compact" disabled={!store.workspaceId} onClick={()=>setAssemblyOpen(true)}>作品模块管理</Button>
-          <Button size="compact" disabled={!store.workspaceId||store.busy} onClick={()=>void store.importLegacy()}>导入旧资料</Button>
           <label className="library-deleted"><input type="checkbox" checked={store.includeDeleted} onChange={event=>store.setIncludeDeleted(event.target.checked)}/>显示已删除</label>
         </div></details>
       </div></header>

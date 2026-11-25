@@ -16,14 +16,13 @@ from typing import Literal
 
 from hastings.prompts.sections import GLOSSARY_TAIL, glossary_hidden_note
 from hastings.workspace.assembly import Exclusion
-from hastings.workspace.disclosure import (
+from hastings.workspace.errors import WorkspaceError
+from hastings.workspace.evidence import (
     EntryStatus,
     ObservedEvidence,
     check_evidence,
 )
-from hastings.workspace.errors import WorkspaceError
 from hastings.workspace.files import Workspace
-from hastings.workspace.metadata import parse_character
 from hastings.workspace.state_store import read_records, write_records
 
 __all__ = [
@@ -238,24 +237,6 @@ def publish_terms(
     return store.entries()
 
 
-def _declared_terms(workspace: Workspace) -> list[GlossaryTerm]:
-    terms: list[GlossaryTerm] = []
-    for entry in workspace.catalog().characters:
-        if not entry.exists:
-            continue
-        meta = parse_character(entry.path, workspace.read(entry.path).text)
-        terms.append(
-            GlossaryTerm(
-                term=meta.title,
-                kind="person",
-                aliases=meta.aliases,
-                first_chapter=0,
-                source="declared",
-            )
-        )
-    return terms
-
-
 def _merged_contributions(entries: Sequence[GlossaryTerm]) -> tuple[GlossaryTerm, ...]:
     """同名同类只留最新一章的一份；别名取并集，首次出现章取最早。"""
     merged: dict[tuple[str, TermKind], GlossaryTerm] = {}
@@ -279,7 +260,7 @@ def _merged_contributions(entries: Sequence[GlossaryTerm]) -> tuple[GlossaryTerm
 def build_glossary(
     workspace: Workspace, store: GlossaryStore | None = None, *, as_of_chapter: int | None = None
 ) -> GlossaryState:
-    """声明的人物姓名在前，原文登记的专名在后；失效登记不采用，只留诊断。"""
+    """列出原文登记的专名，并报告已失效的登记。"""
     current = max(
         (
             entry.chapter_number
@@ -291,7 +272,7 @@ def build_glossary(
     warnings: list[str] = []
     if as_of_chapter is not None:
         current = min(current, max(0, as_of_chapter))
-    terms = _declared_terms(workspace)
+    terms: list[GlossaryTerm] = []
     if store is not None:
         for item in _merged_contributions(store.entries()):
             if item.first_chapter > current:

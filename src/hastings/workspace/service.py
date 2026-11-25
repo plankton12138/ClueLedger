@@ -39,14 +39,12 @@ from hastings.prompts.tasks import continuation_prompt
 from hastings.server.provider_runtime import ModelSnapshot
 from hastings.workspace.activity import ActivityStore, redact
 from hastings.workspace.assembly import STORY_BUDGET
-from hastings.workspace.character_states import CharacterStateStore
 from hastings.workspace.chat_stream import ChatStreamBridge, repair_interrupted_stream
 from hastings.workspace.clue_context import ClueReferenceInput
 from hastings.workspace.clues import ClueStore
 from hastings.workspace.context import ideas_section, materials_section
-from hastings.workspace.disclosure import DisclosureStore
 from hastings.workspace.errors import WorkspaceError
-from hastings.workspace.files import Workspace, managed_kind
+from hastings.workspace.files import STRUCTURE_PATH, Workspace, managed_kind
 from hastings.workspace.git import GitRepo
 from hastings.workspace.glossary import GlossaryStore
 from hastings.workspace.materials import (
@@ -861,7 +859,14 @@ class TurnService:
             ):
                 current_context = context or ContextRequest()
                 if current_context.story is None:
-                    context = replace(current_context, story=StoryRequest(purpose="design"))
+                    from hastings.workspace.story_models import FORMAT_VERSION
+                    from hastings.workspace.story_store import MAIN_VARIANT_ID, StoryStore
+
+                    variant = (
+                        StoryStore(self.store.root, self.workspace).read().variant(MAIN_VARIANT_ID)
+                    )
+                    if variant is not None and variant.format_version != FORMAT_VERSION:
+                        context = replace(current_context, story=StoryRequest(purpose="design"))
                 elif current_context.story.purpose == "write":
                     context = replace(
                         current_context, story=replace(current_context.story, purpose="design")
@@ -1457,13 +1462,26 @@ class TurnService:
     def _assess_story_completion(self, info: TurnInfo, run: RunContext) -> tuple[str, str]:
         """按任务目标与实际收据判定完成；没有结构提交就不能报整体完成。"""
         intent = info.intent
-        if intent is None or run.story is None or intent.kind == "discussion":
+        if intent is None or intent.kind == "discussion":
             return "completed", ""
         if intent.kind == "clarify":
             if run.pending_question is not None or intent.requires_structure is False:
                 return "completed", ""
             return "partial", "需要你指定要写入哪一份候选；这一轮没有提交结构。"
         from hastings.workspace.story_store import StoryStore
+
+        if run.story is None:
+            if not intent.requires_structure or run.pending_question is not None:
+                return "completed", ""
+            saved = any(
+                event.get("turn_id") == info.turn_id
+                and event.get("type") == "file_changed"
+                and event.get("path") == STRUCTURE_PATH
+                for event in self.store.events(info.conversation_id)
+            )
+            if saved:
+                return "completed", "已保存全书结构。"
+            return "partial", "这一轮尚未保存全书结构。"
 
         snapshot = StoryStore(self.store.root, self.workspace).read()
         variant = snapshot.variant(run.story.variant_id) if snapshot.document else None
@@ -2215,20 +2233,6 @@ class TurnService:
             )
         return final
 
-    async def stop(self, turn_id: str) -> bool:
-        """旧入口：按轮次暂停，内部统一到操作控制。
-
-        前端迁移完成后这个入口会删除；保留它是为了不让旧调用方在两套语义之间犹豫。
-        """
-        info = next((item for item in self._infos.values() if item.turn_id == turn_id), None)
-        if info is None or not info.operation_id:
-            return False
-        operation = self.operations.try_read(info.operation_id)
-        if operation is None or operation.status in OPERATION_TERMINAL:
-            return False
-        await self.pause_operation(info.operation_id, f"legacy-stop:{turn_id}")
-        return True
-
     def mark_interrupted(self) -> list[str]:
         """进程重启后把没有正常结束的轮次标为中断；不自动继续。
 
@@ -2450,6 +2454,10 @@ class TurnService:
                 fix="重新打开构思创建表单后提交",
             )
         if story is None:
+            if "构思" in text:
+                intent = classify_design_intent(text)
+                if intent.requires_structure:
+                    return intent
             return None
         if story.purpose == "discuss":
             return discussion_intent(text, "这一轮明确为讨论用途")
@@ -2595,6 +2603,7 @@ class TurnService:
             scoped_request,
             split_story_request,
         )
+        from hastings.workspace.story_models import FORMAT_VERSION
         from hastings.workspace.story_store import StoryStore
 
         frozen = info.context.story
@@ -2607,7 +2616,11 @@ class TurnService:
         try:
             story = assemble_story_input(variant, frozen, capacity=STORY_BUDGET, catalog=catalog)
         except WorkspaceError as exc:
-            if exc.code != "STORY_CONTEXT_INCOMPLETE" or len(frozen.node_ids) < 2:
+            if (
+                exc.code != "STORY_CONTEXT_INCOMPLETE"
+                or len(frozen.node_ids) < 2
+                or variant.format_version == FORMAT_VERSION
+            ):
                 raise
             capacity = STORY_BUDGET - SPLIT_MARGIN
             split = split_story_request(variant, frozen, capacity=capacity, catalog=catalog)
@@ -2669,26 +2682,29 @@ class TurnService:
         from hastings.workspace.story_context import (
             READER_PURPOSE,
             _ancestors,
+            assemble_chapter_reader_input,
             assemble_reader_input,
             verify_story_context,
         )
+        from hastings.workspace.story_models import FORMAT_VERSION
         from hastings.workspace.story_store import StoryStore
 
         frozen = info.context.story
         if frozen.purpose != READER_PURPOSE:
             return None
-        variant = verify_story_context(StoryStore(self.store.root, self.workspace), frozen)
         story_store = StoryStore(self.store.root, self.workspace)
-        allowed = {
-            frozen.reader_cutoff or "",
-            *_ancestors(variant).get(frozen.reader_cutoff or "", frozenset()),
-        }
-        prose = {
-            binding.path: story_store.read_prose(binding.path, variant.id)
-            for binding in variant.bindings.values()
-            if binding.node_id in allowed
-        }
-        reader = assemble_reader_input(variant, frozen.reader_cutoff or "", prose=prose)
+        variant = verify_story_context(story_store, frozen)
+        if variant.format_version == FORMAT_VERSION:
+            reader = assemble_chapter_reader_input(variant, frozen, story_store)
+        else:
+            cutoff = frozen.reader_cutoff or ""
+            allowed = {cutoff, *_ancestors(variant).get(cutoff, frozenset())}
+            prose = {
+                binding.path: story_store.read_prose(binding.path, variant.id)
+                for binding in variant.bindings.values()
+                if binding.node_id in allowed
+            }
+            reader = assemble_reader_input(variant, cutoff, prose=prose)
         _append_event(
             self.store,
             info.conversation_id,
@@ -2990,9 +3006,7 @@ class TurnService:
                     )
                 # 装配一次，记一次：事件里的注入内容与实际发给模型的内容必须是同一份结果。
                 mode = _tool_mode(info.purpose)
-                disclosure_store = DisclosureStore(self.store.root)
                 glossary_store = GlossaryStore(self.store.root)
-                roster_store = CharacterStateStore(self.store.root)
                 timeline_store = TimelineStore(self.store.root)
                 clue_store = ClueStore(self.store.root)
                 turn_materials = materials_section(info.context, ledger.summaries())
@@ -3043,9 +3057,7 @@ class TurnService:
                     structure=structure_text,
                     style=style_text,
                     ledger=ledger_text,
-                    disclosure_store=disclosure_store,
                     glossary_store=glossary_store,
-                    roster_store=roster_store,
                     timeline_store=timeline_store,
                     clue_store=clue_store,
                 )
@@ -3105,9 +3117,7 @@ class TurnService:
                     modules=modules,
                     mode=mode,
                     assembly=assembly,
-                    disclosure_store=disclosure_store,
                     glossary_store=glossary_store,
-                    roster_store=roster_store,
                     timeline_store=timeline_store,
                     clue_store=clue_store,
                     review_targets=info.review_paths,
@@ -3612,9 +3622,7 @@ class TurnService:
                 explicit=info.context.state_chapter if info.context else None,
             )
             stores: dict[str, Any] = {
-                "disclosure_store": DisclosureStore(self.store.root),
                 "glossary_store": GlossaryStore(self.store.root),
-                "roster_store": CharacterStateStore(self.store.root),
                 "timeline_store": TimelineStore(self.store.root),
                 "clue_store": ClueStore(self.store.root),
             }

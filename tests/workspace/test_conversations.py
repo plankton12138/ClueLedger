@@ -18,13 +18,13 @@ from hastings.workspace.state import (
     META_TYPE,
     ConversationStore,
     ConversationUiStore,
-    conversation_root,
+    workspace_state_root,
 )
 from tau_agent.messages import AssistantMessage, UserMessage
 
 
 def _store(tmp_path: Path) -> ConversationStore:
-    return ConversationStore(conversation_root(tmp_path / "state", "w1"))
+    return ConversationStore(workspace_state_root(tmp_path / "state", "w1"))
 
 
 # -- 受理与日志 -----------------------------------------------------------
@@ -128,8 +128,8 @@ def test_index_is_rebuilt_from_logs(tmp_path: Path) -> None:
     assert store.registry_file.is_file()
 
 
-def test_legacy_log_without_meta_is_still_readable(tmp_path: Path) -> None:
-    """旧日志没有元信息行：按首条提示补出会话，不要求重写旧记录。"""
+def test_log_without_meta_is_not_restored(tmp_path: Path) -> None:
+    """没有会话元信息的日志不会恢复成写作会话。"""
     store = _store(tmp_path)
     store.root.mkdir(parents=True, exist_ok=True)
     (store.root / "c_legacy.jsonl").write_text(
@@ -149,8 +149,7 @@ def test_legacy_log_without_meta_is_still_readable(tmp_path: Path) -> None:
 
     conversations = store.conversations()
 
-    assert [item.id for item in conversations] == ["c_legacy"]
-    assert conversations[0].title == "旧对话"
+    assert conversations == ()
 
 
 def test_unfinished_turns_are_paired_per_turn(tmp_path: Path) -> None:
@@ -194,7 +193,7 @@ def test_revision_changes_with_the_conversation_set(tmp_path: Path) -> None:
 
 
 def test_ui_state_starts_empty_and_persists_drafts(tmp_path: Path) -> None:
-    ui = ConversationUiStore(conversation_root(tmp_path / "state", "w1"))
+    ui = ConversationUiStore(workspace_state_root(tmp_path / "state", "w1"))
 
     initial = ui.read()
     assert (initial.recent_id, initial.drafts, initial.revision) == (None, {}, "0")
@@ -210,7 +209,7 @@ def test_ui_state_starts_empty_and_persists_drafts(tmp_path: Path) -> None:
 
 
 def test_ui_state_rejects_stale_revision(tmp_path: Path) -> None:
-    ui = ConversationUiStore(conversation_root(tmp_path / "state", "w1"))
+    ui = ConversationUiStore(workspace_state_root(tmp_path / "state", "w1"))
     first = ui.update(expected_revision="0", set_draft=True, draft_target="new", draft_text="A")
 
     with pytest.raises(WorkspaceError) as conflict:
@@ -222,7 +221,7 @@ def test_ui_state_rejects_stale_revision(tmp_path: Path) -> None:
 
 
 def test_ui_state_merges_only_the_given_target(tmp_path: Path) -> None:
-    ui = ConversationUiStore(conversation_root(tmp_path / "state", "w1"))
+    ui = ConversationUiStore(workspace_state_root(tmp_path / "state", "w1"))
     first = ui.update(expected_revision="0", set_draft=True, draft_target="c1", draft_text="一")
     second = ui.update(
         expected_revision=first.revision,
@@ -242,7 +241,7 @@ def test_ui_state_merges_only_the_given_target(tmp_path: Path) -> None:
 
 
 def test_ui_state_clears_recent(tmp_path: Path) -> None:
-    ui = ConversationUiStore(conversation_root(tmp_path / "state", "w1"))
+    ui = ConversationUiStore(workspace_state_root(tmp_path / "state", "w1"))
     saved = ui.update(expected_revision="0", set_recent=True, recent_id="c1")
 
     cleared = ui.update(expected_revision=saved.revision, set_recent=True, recent_id=None)
@@ -251,7 +250,7 @@ def test_ui_state_clears_recent(tmp_path: Path) -> None:
 
 
 def test_corrupt_ui_state_is_treated_as_empty(tmp_path: Path) -> None:
-    root = conversation_root(tmp_path / "state", "w1")
+    root = workspace_state_root(tmp_path / "state", "w1")
     root.mkdir(parents=True)
     (root / "conversation-ui.json").write_text("{ not json", encoding="utf-8")
 

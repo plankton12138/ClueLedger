@@ -3,12 +3,9 @@
 from __future__ import annotations
 
 __all__ = [
-    "CATALOG_CHARACTERS_HEAD",
     "CATALOG_CHAPTERS_HEAD",
-    "CATALOG_LEGACY_HEAD",
     "CATALOG_MISSING",
     "CATALOG_NO_CHAPTERS",
-    "CATALOG_SETTINGS_HEAD",
     "CLUE_DUE_UNDECIDED",
     "CLUE_READER_SEEN_EMPTY",
     "CLUE_READER_SEEN_HEAD",
@@ -26,18 +23,6 @@ __all__ = [
     "MATERIALS_UNREAD",
     "MATERIALS_UNREAD_TRAILER",
     "PARTITION_TITLES",
-    "ROSTER_ALIVE_MARK",
-    "ROSTER_CHECK_CLOSE",
-    "ROSTER_DEAD_MARK",
-    "ROSTER_LAG_SUFFIX",
-    "ROSTER_LOCATION_UNKNOWN",
-    "ROSTER_STANCE_PREFIX",
-    "ROSTER_TAIL_DEAD",
-    "ROSTER_TAIL_UNVERIFIED",
-    "SETTINGS_NOT_WRITTEN",
-    "STATE_KNOWN_PREFIX",
-    "STATE_SURFACE_PREFIX",
-    "STATE_TAIL",
     "TIMELINE_HEAD",
     "catalog_truncated_note",
     "catalog_warning_note",
@@ -57,15 +42,7 @@ __all__ = [
     "materials_full_note",
     "materials_partial_note",
     "materials_selected_note",
-    "roster_head",
-    "roster_hidden_note",
-    "roster_line",
     "selected_path_note",
-    "settings_not_loaded_note",
-    "settings_read_entry",
-    "settings_truncated_note",
-    "state_head",
-    "state_revealed_note",
     "timeline_missing_note",
     "timeline_next_note",
 ]
@@ -114,13 +91,6 @@ def history_facts_text(facts: str) -> str:
 CATALOG_CHAPTERS_HEAD = "### 正文"
 CATALOG_MISSING = "（缺失）"
 CATALOG_NO_CHAPTERS = "- （还没有章节）"
-CATALOG_LEGACY_HEAD = "### 旧版文件（兼容读取）"
-CATALOG_CHARACTERS_HEAD = "#### 角色小传（按需读取原文）"
-CATALOG_SETTINGS_HEAD = "#### 旧版设定"
-
-SETTINGS_NOT_WRITTEN = "（尚未写入）"
-
-
 def catalog_warning_note(warning: str) -> str:
     """章节条目元信息有问题时，在目录行下缩进说明，不改条目本身。"""
     return f"  （命名提示：{warning}）"
@@ -131,22 +101,6 @@ def catalog_truncated_note(total: int, kept: int) -> str:
     return f"（目录较长：共 {total} 个文件，这里只列出前 {kept} 个；其余用 list_files 分页查看）"
 
 
-def settings_read_entry(paths: str) -> str:
-    """设定长到连标题与读取入口都放不下时，只保留读取入口。"""
-    return f"（设定较长，未装入正文；用 read_file 读取 {paths}。）"
-
-
-def settings_truncated_note(remaining: int) -> str:
-    """设定截短后说明还剩多少字符没有装入，给出继续读取的入口。"""
-    return f"（已截断：还剩约 {remaining} 个字符未装入，用 read_file 继续读）"
-
-
-def settings_not_loaded_note(total: int) -> str:
-    """这一份设定一个字都没装入时，说明总长度与读取方式。"""
-    return f"（未装入正文：共 {total} 个字符，用 read_file 读取）"
-
-
-# -- 灵感与材料 -------------------------------------------------------------
 
 IDEAS_HEAD = "作者本轮选中的灵感（按修订冻结；是作者笔记，不是正文事实）："
 IDEAS_TRUNCATED_NOTE = "（已截断：用 read_idea 继续读）"
@@ -200,60 +154,6 @@ def materials_partial_note(read_chars: int, length: int) -> str:
 
 
 # -- 身份披露与人物状态 -----------------------------------------------------
-
-STATE_SURFACE_PREFIX = "｜社会身份："
-STATE_KNOWN_PREFIX = "｜读者已知："
-STATE_TAIL = "以上只写正文已经交代给读者的内容；未列出的信息这一轮不要写出来。"
-
-ROSTER_LOCATION_UNKNOWN = "位置未记"
-ROSTER_DEAD_MARK = "｜已死亡"
-ROSTER_ALIVE_MARK = "｜在世"
-ROSTER_STANCE_PREFIX = "｜立场："
-ROSTER_LAG_SUFFIX = "，已落后）"
-ROSTER_CHECK_CLOSE = "）"
-ROSTER_TAIL_UNVERIFIED = "以上是原文核对到的最近状态；没核对到的章节不要当作已知。"
-ROSTER_TAIL_DEAD = "写已死角色时只能是回忆、转述或尸体；不要让他在新场景里行动。"
-
-
-def state_head(chapter: int) -> str:
-    """身份段开头：说明这些事实截止到哪一章。"""
-    return f"截至第 {chapter} 章，读者已知的人物身份："
-
-
-def state_revealed_note(fact: str, chapter: int) -> str:
-    """一条读者已知的身份事实，注明从哪一章起可见。"""
-    return f"{fact}（第{chapter}章起）"
-
-
-def roster_head(chapter: int) -> str:
-    """人物状态段开头：说明状态截止到哪一章、按什么顺序排列。"""
-    return f"截至第 {chapter} 章的人物状态（按原文核对，最近一次在前）："
-
-
-def roster_hidden_note(count: int) -> str:
-    """人物状态超出预算时，说明还有几人未列入与继续查看入口。"""
-    return f"（还有 {count} 人未列入，用 `read_state` 查具体某人。）"
-
-
-def roster_line(
-    name: str,
-    location: str,
-    alive: bool,
-    stance: str,
-    chapter: int,
-    lag: int | None = None,
-) -> str:
-    """一个角色的一行状态：位置、生死、立场与最后一次核对章。"""
-    parts = [f"- {name}", f"｜{location or ROSTER_LOCATION_UNKNOWN}"]
-    parts.append(ROSTER_ALIVE_MARK if alive else ROSTER_DEAD_MARK)
-    if stance:
-        parts.append(f"{ROSTER_STANCE_PREFIX}{stance}")
-    parts.append(f"（第{chapter}章核对")
-    parts.append(ROSTER_LAG_SUFFIX if lag else ROSTER_CHECK_CLOSE)
-    return "".join(parts)
-
-
-# -- 时间线 ----------------------------------------------------------------
 
 TIMELINE_HEAD = "故事时间（按原文核对，最近几章）："
 

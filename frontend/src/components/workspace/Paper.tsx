@@ -22,7 +22,6 @@ import { useWritingStore, writingDraftKey } from "../../state/writing";
 import RevisionEditor from "../writing/RevisionEditor";
 import { Button } from "../ui/Button";
 import { RawSourceHighlight, sourceHighlightPlugin, sourceRange } from "../clues/SourceHighlight";
-import CharacterBadges from "./CharacterBadges";
 import SelectionToChat, { type ProseSelection } from "./SelectionToChat";
 import { sourceAnchorsPlugin } from "./SourceAnchors";
 
@@ -46,7 +45,7 @@ export default function Paper({ file, openingPath, fileLoading, busy, chapterId 
   const fontScale = useLayoutStore(state => state.fontScale);
   const setFontScale = useLayoutStore(state => state.setFontScale);
   const openingEntry = openingPath
-    ? [...chapters, ...useWorkspaceStore.getState().catalog.characters, ...useWorkspaceStore.getState().catalog.settings].find(entry => entry.path === openingPath)
+    ? chapters.find(entry => entry.path === openingPath)
     : undefined;
   // 读取同一篇时保留现有正文；换成另一篇或首次打开时才显示载入。
   const waiting = fileLoading && (!file || openingPath !== file.path);
@@ -148,7 +147,6 @@ export default function Paper({ file, openingPath, fileLoading, busy, chapterId 
   }
 
   const title = waiting && openingEntry ? openingEntry.display_title : file.display_title;
-  const roles = waiting && openingEntry ? openingEntry.roles : file.roles;
   const rawHighlight = matched && file.text !== file.display_text;
 
   function discussSelection(selection: ProseSelection) {
@@ -177,7 +175,6 @@ export default function Paper({ file, openingPath, fileLoading, busy, chapterId 
       {chapterId && !waiting && !onRevisionExit && draft?.dirty && draft.confirmRequired && (
         <span className="revision-pending" role="status">有未入稿的修订</span>
       )}
-      <CharacterBadges roles={roles} />
       <div className="paper-reading-tools" aria-label="阅读设置">
         <Button size="compact" aria-label="减小字号" title="减小字号" disabled={fontScale <= FONT_SCALE.min} onClick={() => setFontScale(fontScale - 10)}>A−</Button>
         <Button size="compact" aria-label="增大字号" title="增大字号" disabled={fontScale >= FONT_SCALE.max} onClick={() => setFontScale(fontScale + 10)}>A+</Button>

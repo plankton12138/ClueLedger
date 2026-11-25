@@ -36,6 +36,7 @@ __all__ = [
     "AcceptedTurn",
     "Conversation",
     "ConversationStore",
+    "workspace_state_root",
     "ConversationUi",
     "ConversationUiStore",
     "DraftContext",
@@ -43,9 +44,7 @@ __all__ = [
     "RecentWorkspaces",
     "WorkspaceBinding",
     "clean_workspace_name",
-    "conversation_root",
     "default_state_root",
-    "workspace_state_root",
 ]
 
 #: 应用状态目录：聊天、最近目录、运行事件都在这里；不含作品正文。
@@ -149,7 +148,7 @@ class RecentWorkspaces:
         from hastings.workspace.chapter_write_policy import ChapterWritePolicy
         from hastings.workspace.story_store import StoryStore
 
-        store = StoryStore(conversation_root(self.root, workspace_id), workspace)
+        store = StoryStore(workspace_state_root(self.root, workspace_id), workspace)
         store.read()
         workspace.chapter_policy = ChapterWritePolicy(store)
         return workspace
@@ -363,11 +362,6 @@ class RecentWorkspaces:
 def workspace_state_root(state_root: Path, workspace_id: str) -> Path:
     """一个作品在应用状态目录里的位置：会话、报告、索引与后续状态账本共用。"""
     return Path(state_root) / "workspaces" / workspace_id
-
-
-def conversation_root(state_root: Path, workspace_id: str) -> Path:
-    """旧名保留一个版本：路径与 ``workspace_state_root`` 相同，不做数据迁移。"""
-    return workspace_state_root(state_root, workspace_id)
 
 
 @dataclass(frozen=True, slots=True)
@@ -995,14 +989,13 @@ class ConversationStore:
         return [*items, *orphans] if orphans else items
 
     def _rebuild(self, path: Path) -> Conversation | None:
-        """从日志恢复一条会话：优先用首条元信息，旧日志退回首条提示。"""
+        """从会话元信息和事件时间恢复登记。"""
         try:
             raw = path.read_text(encoding="utf-8")
         except OSError:
             return None
         created_at = ""
         title = ""
-        first_at = ""
         last_at = ""
         for line in raw.splitlines():
             if not line.strip():
@@ -1016,8 +1009,6 @@ class ConversationStore:
             at = record.get("at")
             if isinstance(at, str) and at:
                 last_at = at
-                if not first_at:
-                    first_at = at
             if record.get("type") == META_TYPE:
                 meta_title = record.get("title")
                 if isinstance(meta_title, str) and meta_title:
@@ -1026,17 +1017,13 @@ class ConversationStore:
                 if isinstance(meta_created, str) and meta_created:
                     created_at = meta_created
                 continue
-            if record.get("type") == "turn_started" and not title:
-                text = record.get("text")
-                if isinstance(text, str) and text.strip():
-                    title = _title_from(text)
-        if not title:
+        if not title or not created_at:
             return None
         return Conversation(
             id=path.stem,
             title=title,
-            created_at=created_at or first_at or _now(),
-            updated_at=last_at or created_at or _now(),
+            created_at=created_at,
+            updated_at=last_at or created_at,
         )
 
     def _save(self, items: list[Conversation]) -> None:

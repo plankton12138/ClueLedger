@@ -12,8 +12,7 @@
   的同名人物不会因为名字相同被串在一起。
 - **不知道就说不知道**：故事视图只对能证明的先后排成链；没有任何时间关系的事件单独列出，
   环与日期矛盾显示双方来源，不生成看似有效的全序。
-- **旧记录只读兼容**：旧 ``chapter-index.json`` 的摘要与 ``timeline.json`` 的锚点在对应章
-  重新发布之前照原样显示并标注来源；发布成功后按章切换，不做全量自动重建。
+- **正文来源**：检索使用当前发布的正文投影，按章核对其来源版本。
 """
 
 from __future__ import annotations
@@ -30,8 +29,8 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, cast
 
-from hastings.workspace.disclosure import ObservedEvidence, check_evidence
 from hastings.workspace.errors import WorkspaceError
+from hastings.workspace.evidence import ObservedEvidence, check_evidence
 from hastings.workspace.files import Workspace, is_managed_path
 
 if TYPE_CHECKING:

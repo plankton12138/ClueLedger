@@ -20,8 +20,8 @@ from hastings.workspace.clues import (
     clues_view,
     publish_clues,
 )
-from hastings.workspace.disclosure import ObservedEvidence
 from hastings.workspace.errors import WorkspaceError
+from hastings.workspace.evidence import ObservedEvidence
 from hastings.workspace.files import Workspace
 
 _CHAPTERS = ("雨夜", "来信", "旧怨")

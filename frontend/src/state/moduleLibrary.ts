@@ -14,14 +14,12 @@ import {
   deriveWorkspace,
   entryBody,
   fetchAssembly,
-  fetchImportInfo,
   fetchPresets,
   fetchCompleteRecord,
   findModuleInfo,
   fetchRevision,
   fetchRevisions,
   forkModule,
-  importLegacyMaterials,
   listModules,
   putAssembly,
   restoreModule,
@@ -30,7 +28,6 @@ import {
   type AssemblyBinding,
   type AssemblyView,
   type EntryInput,
-  type ImportInfo,
   type ModuleInfo,
   type ModuleKind,
   type ModuleSpec,
@@ -75,7 +72,6 @@ export interface ModuleLibraryStore {
   bodies: Record<string, string>;
   detailLoading: boolean;
   assembly: AssemblyView | null;
-  importInfo: ImportInfo | null;
   busy: boolean;
 
   openDrawer(workspaceId: string | null): Promise<void>;
@@ -103,9 +99,7 @@ export interface ModuleLibraryStore {
   unbind(bindingId: string): Promise<void>;
   upgrade(bindingId: string, revisionId: string): Promise<void>;
   reorder(bindingId: string, direction: -1 | 1): Promise<void>;
-  importLegacy(): Promise<void>;
   loadAssembly(): Promise<void>;
-  loadImportInfo(): Promise<void>;
   /** 只跟踪当前作品的装配，不打开抽屉；用于旧轮次材料是否仍适用。 */
   trackAssembly(workspaceId: string): Promise<void>;
   clearNotice(): void;
@@ -149,7 +143,6 @@ const initial = {
   bodies: {} as Record<string, string>,
   detailLoading: false,
   assembly: null as AssemblyView | null,
-  importInfo: null as ImportInfo | null,
   busy: false,
 };
 
@@ -165,7 +158,6 @@ export const useModuleLibraryStore = create<ModuleLibraryStore>()((set, get) => 
       detail: null, bodies: {}, selectedModuleId: null, selectedInfo: null, selectedRevisionId: null,
       detailLoading: false, loadingMore: false, error: null, notice: null,
       assembly: get().workspaceId === workspaceId ? get().assembly : null,
-      importInfo: null,
       selectionEpoch: get().selectionEpoch + 1,
       queryEpoch: get().queryEpoch + 1,
       session: get().session + 1,
@@ -181,7 +173,7 @@ export const useModuleLibraryStore = create<ModuleLibraryStore>()((set, get) => 
       if (get().session !== session) return;
       set({ error: describe(error) });
     }
-    await Promise.all([get().refresh(), get().loadAssembly(), get().loadImportInfo()]);
+    await Promise.all([get().refresh(), get().loadAssembly()]);
   },
 
   closeDrawer() {
@@ -616,38 +608,6 @@ export const useModuleLibraryStore = create<ModuleLibraryStore>()((set, get) => 
     }
   },
 
-  async importLegacy() {
-    const operationSession = get().session;
-    const { workspaceId, importInfo } = get();
-    if (!workspaceId) return;
-    set({ busy: true, error: null, notice: null });
-    try {
-      const result = await importLegacyMaterials(workspaceId, {
-        expected_digest: importInfo?.digest ?? null,
-        request_key: requestKey("import"),
-      });
-      if (get().session !== operationSession) return;
-      if (get().workspaceId !== workspaceId) return;
-      const created = result.items.filter((item) => item.action === "created").length;
-      const published = result.items.filter((item) => item.action === "published").length;
-      const unchanged = result.items.filter((item) => item.action === "unchanged").length;
-      set({
-        assembly: result.assembly,
-        busy: false,
-        notice:
-          result.items.length === 0
-            ? "没有可导入的旧资料。"
-            : `已导入 ${result.items.length} 项旧资料（新建 ${created}、更新 ${published}、无变化 ${unchanged}）。`,
-      });
-      await Promise.all([get().refresh(), get().loadImportInfo()]);
-      if (get().session !== operationSession) return;
-    } catch (error) {
-      if (get().session !== operationSession) return;
-      if (get().workspaceId !== workspaceId) return;
-      set({ busy: false, error: describe(error) });
-    }
-  },
-
   async loadAssembly() {
     const operationSession = get().session;
     const { workspaceId } = get();
@@ -661,22 +621,6 @@ export const useModuleLibraryStore = create<ModuleLibraryStore>()((set, get) => 
       set({ assembly });
     } catch (error) {
       if (get().session !== operationSession || get().assemblyEpoch !== assemblyEpoch) return;
-      if (get().workspaceId !== workspaceId) return;
-      set({ error: describe(error) });
-    }
-  },
-
-  async loadImportInfo() {
-    const operationSession = get().session;
-    const { workspaceId } = get();
-    if (!workspaceId) return;
-    try {
-      const importInfo = await fetchImportInfo(workspaceId);
-      if (get().session !== operationSession) return;
-      if (get().workspaceId !== workspaceId) return;
-      set({ importInfo });
-    } catch (error) {
-      if (get().session !== operationSession) return;
       if (get().workspaceId !== workspaceId) return;
       set({ error: describe(error) });
     }

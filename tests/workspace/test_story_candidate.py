@@ -810,3 +810,80 @@ def test_single_scene_commit_creates_real_source_binding(tmp_path: Path) -> None
     assert binding.digest == item.workspace.read(PATH).digest
     store.undo(change_id=receipt.change_id, request_key="undo-bound")
     assert store.require_variant("main").bindings == {}
+
+
+def test_current_format_candidate_reviews_and_commits_a_selected_chapter(tmp_path: Path) -> None:
+    from hastings.workspace.story_context import freeze_story_context
+    from hastings.workspace.story_models import (
+        AddChapterPlan,
+        AddInformationMove,
+        AddInformationThread,
+        ChapterPlan,
+        InformationMove,
+        InformationThread,
+        UpdateInformationMove,
+    )
+
+    workspace = Workspace.create(tmp_path / "book")
+    original = workspace.write(PATH, TEXT, expected_digest=None)
+    store = StoryStore(tmp_path / "state", workspace, format_version=5)
+    store.commit_change(
+        variant_id="main",
+        request_key="seed",
+        change=StoryChangeSet(
+            id="seed",
+            base_revision="empty",
+            operations=[
+                AddChapterPlan(plan=ChapterPlan(id="chapter", order=1, prose_path=PATH)),
+                AddInformationThread(thread=InformationThread(id="weather", summary="暴雨")),
+                AddInformationMove(
+                    move=InformationMove(
+                        id="clears", chapter_id="chapter", thread_id="weather", statement="雨停了"
+                    )
+                ),
+            ],
+        ),
+    )
+    frozen = freeze_story_context(store, StoryRequest(node_ids=("chapter",), purpose="revise"))
+    item = StoryCandidate(
+        workspace,
+        store.root,
+        frozen,
+        "op",
+        1,
+        lambda: None,
+        lambda kind, payload: None,
+        "改写第一章，不要调整「雨停了」为「雨已经停了」。",
+    )
+    item.propose(PATH, original.digest, NEW)
+    assert workspace.read(PATH).text == original.text
+    move = store.require_variant("main").information_moves["clears"]
+    operation = UpdateInformationMove(
+        move_id=move.id, move=move.model_copy(update={"statement": "雨已经停了"})
+    ).model_dump()
+    with pytest.raises(WorkspaceError) as error:
+        item.propose_structure([operation])
+    assert error.value.code == "STORY_AUTHORIZATION_CONFLICT"
+    item.author_text = "改写第一章，并调整「雨停了」为「雨已经停了」。"
+    item.propose_structure([operation])
+    review = item.requirements()
+    assert {check.requirement_id for check in review.checks} == {
+        "move:clears",
+        f"scene:{PATH}",
+        "structure:0",
+    }
+    assert "雨已经停了" in item.context_text
+    item.status = "reviewing"
+    checks = report()["checks"]
+    checks.append({**checks[0], "id": "move:clears"})
+    checks.append({**checks[0], "id": "structure:0"})
+    call(item.review_tool(), checks=checks)
+    assert item.approved
+    store.commit_change(
+        variant_id="main",
+        change=item.change(),
+        request_key="approved",
+        require_eligible=lambda *_: None,
+    )
+    assert workspace.read(PATH).text == NEW
+    assert store.require_variant("main").information_moves["clears"].statement == "雨已经停了"

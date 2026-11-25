@@ -30,12 +30,9 @@ __all__ = [
     "PROFILE_BUDGETS",
     "CLUES_BUDGET",
     "GLOSSARY_BUDGET",
-    "ROSTER_BUDGET",
     "STRUCTURE_INJECT_BUDGET",
     "STYLE_INJECT_BUDGET",
     "TIMELINE_BUDGET",
-    "SETTINGS_BUDGET",
-    "STATE_BUDGET",
     "STORY_BUDGET",
     "AssembledContext",
     "Exclusion",
@@ -65,14 +62,9 @@ MATERIALS_BUDGET = 8_000
 IDEAS_BUDGET = 3_000
 #: 章节索引摘要在写作上下文里的位置；单列成常量，便于核对总预算的构成。
 INDEX_BUDGET = 8_000
-SETTINGS_BUDGET = 6_000
 HISTORY_BUDGET = 3_000
-#: 状态层注入：只放当前章节可用的条目，超出后按优先级裁剪。
-STATE_BUDGET = 1_500
 #: 专名表注入：名字与别名，按类别列。
 GLOSSARY_BUDGET = 800
-#: 人物状态注入：位置、生死、立场，已死者优先。
-ROSTER_BUDGET = 700
 #: 时间线注入：最近几个时间锚点与「从哪接」。
 TIMELINE_BUDGET = 400
 #: 线索台账注入：只列未回收的，超期在前。
@@ -100,13 +92,10 @@ PROFILE_BUDGETS: dict[Profile, int] = {
     + STORY_BUDGET
     + IDEAS_BUDGET
     + INDEX_BUDGET
-    + STATE_BUDGET
     + GLOSSARY_BUDGET
-    + ROSTER_BUDGET
     + TIMELINE_BUDGET
     + CLUES_BUDGET
     + LEDGER_INJECT_BUDGET
-    + SETTINGS_BUDGET
     + HISTORY_BUDGET,
     "review": INSTRUCTIONS_BUDGET
     + CATALOG_BUDGET
@@ -116,10 +105,8 @@ PROFILE_BUDGETS: dict[Profile, int] = {
     + STORY_BUDGET
     + IDEAS_BUDGET
     + LEDGER_INJECT_BUDGET
-    + ROSTER_BUDGET
     + TIMELINE_BUDGET
-    + CLUES_BUDGET
-    + SETTINGS_BUDGET,
+    + CLUES_BUDGET,
 }
 
 

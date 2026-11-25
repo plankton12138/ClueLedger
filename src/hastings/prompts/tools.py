@@ -108,7 +108,6 @@ __all__ = [
     "READ_RECORD_GUIDELINES",
     "READ_STATE_AS_OF_CHAPTER_PARAM_DESCRIPTION",
     "READ_STATE_DESCRIPTION",
-    "READ_STATE_ENTITY_PARAM_DESCRIPTION",
     "READ_STORY_DESCRIPTION",
     "READ_STORY_GUIDELINES",
     "READ_STORY_NODE_IDS_PARAM_DESCRIPTION",
@@ -134,9 +133,6 @@ __all__ = [
     "SEARCH_IDEAS_DESCRIPTION",
     "SEARCH_IDEAS_GUIDELINES",
     "SEARCH_IDEAS_QUERY_PARAM_DESCRIPTION",
-    "SEARCH_MODULE_LIBRARY_DESCRIPTION",
-    "SEARCH_MODULE_LIBRARY_GUIDELINES",
-    "SEARCH_MODULE_LIBRARY_QUERY_PARAM_DESCRIPTION",
     "SEARCH_TEXT_DESCRIPTION",
     "SEARCH_TEXT_GUIDELINES",
     "SEARCH_TEXT_LIMIT_PARAM_DESCRIPTION",
@@ -176,7 +172,7 @@ __all__ = [
 ]
 
 LIST_FILES_DESCRIPTION = (
-    "列出正文章节、角色小传以及线索与真相文件的路径和标题（只读）。"
+    "列出正文章节的路径和标题（只读）。"
     "条目很多时用 offset 继续看其余部分。"
 )
 
@@ -235,7 +231,7 @@ SET_TASK_SCOPE_GUIDELINES = (
     "grants、denied_paths、required_references 只写确切文件路径，不要填模块名称。",
     "模块必读参考用 required_module_references，按模块、版本与条目 ID 登记。",
     "本轮成功新建的章节可继续校订，无需追加 update；已有章节仍需登记 update。",
-    "普通资料创作登记 module_content_grants；旧设定文件须有作者明确指定文件或沿用旧目录的要求。",
+    "资料创作登记 module_content_grants。",
 )
 
 EXTEND_TASK_SCOPE_DESCRIPTION = (
@@ -252,14 +248,14 @@ REQUEST_REVIEW_DESCRIPTION = (
 REQUEST_REVIEW_GUIDELINES = ("只在作者明确要求检查时使用；普通修改不隐含开启检查。",)
 
 WRITE_FILE_DESCRIPTION = (
-    "整体写入章节或作者明确要求使用的旧设定文件。新建文件不带 digest；"
+    "整体写入正文。新建文件不带 digest；"
     "改写已有文件必须带 read_file 得到的 digest。模块内容用 prepare_module_changes。"
 )
 
 WRITE_FILE_GUIDELINES = ("适合新建章节或整章重写；局部修改优先 edit_file。",)
 
 EDIT_FILE_DESCRIPTION = (
-    "局部修改章节或作者明确要求使用的旧设定文件，一次提交同一文件的若干处替换，"
+    "局部修改正文，一次提交同一文件的若干处替换，"
     "按数组顺序依次应用，返回新的 digest。任一处原文出现 0 次或多次都整批不生效。"
     "模块条目的局部修改用 prepare_module_changes。"
 )
@@ -268,12 +264,12 @@ EDIT_FILE_GUIDELINES = (
     "只对本轮获准修改的文件使用；不要为小改动重写整章。",
     "同一批校订放在一次调用里提交（例如统一标点、同时修正几处事实）；"
     "逐个修改要各花一个模型回合，批次越碎越容易在收尾前用完预算。",
-    "已有模块可承接的资料修改在原模块内完成，不改同名旧文件或相关章节代替。",
+    "已有模块可承接的资料修改在原模块内完成。",
 )
 
-MOVE_FILE_DESCRIPTION = "在同类目录内重命名章节或角色小传（线索、真相不可移动），需要 digest。"
+MOVE_FILE_DESCRIPTION = "移动受管文件，需要 digest。"
 
-DELETE_FILE_DESCRIPTION = "删除章节或单个角色小传（线索、真相不可删除），需要 digest。"
+DELETE_FILE_DESCRIPTION = "删除受管文件，需要 digest。"
 
 GIT_DIFF_DESCRIPTION = "查看工作区相对上次提交的差异（只读）。"
 
@@ -282,10 +278,7 @@ GIT_DIFF_GUIDELINES = ("确认自己改了什么时使用；新文件不出现�
 GIT_LOG_DESCRIPTION = "查看最近的提交标题与时间（只读）。"
 
 READ_STATE_DESCRIPTION = (
-    "查看已有记录：domain=disclosure（默认）仅给旧版小传的身份披露，不读取模块人物。"
-    "没有身份记录是合法空结果，不要按姓名拼旧路径重试。domain=roster 给位置、生死与"
-    "立场，domain=timeline 给故事时间，domain=clues 给线索台账，domain=glossary 给"
-    "专名。带 entity 可查某个角色的条目与原文依据。"
+    "查看已有记录：domain=timeline 给故事时间，domain=clues 给线索台账，domain=glossary 给专名。"
 )
 
 LIST_MODULES_DESCRIPTION = "列出本轮装配里的模块实例与精确版本，含条目数；不接受未装模块。"
@@ -307,16 +300,6 @@ READ_RECORD_DESCRIPTION = "按本轮装配的完整引用读取模块条目原�
 READ_RECORD_GUIDELINES = (
     "module_ref 四段必须来自 list_modules/query_records；不要用库 head 代替精确版本。",
     "truncated 为真时按 next_cursor 用 start 继续读。",
-)
-
-SEARCH_MODULE_LIBRARY_DESCRIPTION = (
-    "兼容旧流程的模块库搜索；新任务优先使用统一模块目录。返回有界候选与精确版本，"
-    "不自动装入、升级或修改任何内容。"
-)
-
-SEARCH_MODULE_LIBRARY_GUIDELINES = (
-    "先在范围里登记 library_search；作者没有明确要求就不要搜索。",
-    "搜索结果只是候选；装入要由作者确认，不能自己改装配。",
 )
 
 READ_LIBRARY_RECORD_DESCRIPTION = (
@@ -529,7 +512,7 @@ CARRIED_FROM_SEQ_PARAM_DESCRIPTION = (
 )
 TASK_GRANTS_PARAM_DESCRIPTION = "允许的操作与确切路径；移动另带 target"
 GRANT_TARGET_PARAM_DESCRIPTION = "仅 move 时填目标路径；其他操作省略"
-TASK_DENIED_PATHS_PARAM_DESCRIPTION = "明确不许改的路径，例如「不动人物设定」时的小传"
+TASK_DENIED_PATHS_PARAM_DESCRIPTION = "作者明确禁止修改的文件路径"
 TASK_REQUIRED_REFERENCES_PARAM_DESCRIPTION = (
     "必读的作品文件确切路径；模块条目填 required_module_references，不能填名称"
 )
@@ -565,9 +548,6 @@ EDIT_FILE_OLD_TEXT_PARAM_DESCRIPTION = "要被替换的原文，必须唯一"
 EDIT_FILE_NEW_TEXT_PARAM_DESCRIPTION = "替换后的文字；空字符串表示删除"
 EDIT_FILE_DIGEST_PARAM_DESCRIPTION = "read_file 得到的 digest"
 
-READ_STATE_ENTITY_PARAM_DESCRIPTION = (
-    "仅使用不带 entity 的身份概览实际返回的单个 path，不填人物名或模块引用"
-)
 READ_STATE_AS_OF_CHAPTER_PARAM_DESCRIPTION = "本轮所写章号；不会超过已固定的任务时点"
 
 LIST_MODULES_OFFSET_PARAM_DESCRIPTION = "从第几个模块开始；用上一页的 next_cursor"
@@ -580,7 +560,6 @@ QUERY_RECORDS_INCLUDE_PLANS_PARAM_DESCRIPTION = "是否返回计划类模块；�
 QUERY_RECORDS_CURSOR_PARAM_DESCRIPTION = "上一页的 next_cursor"
 QUERY_RECORDS_LIMIT_PARAM_DESCRIPTION = "默认 20，最多 50"
 
-SEARCH_MODULE_LIBRARY_QUERY_PARAM_DESCRIPTION = "名称或关键词"
 LIBRARY_REVISION_PARAM_DESCRIPTION = "省略时读取当前 head；写入前仍应确认版本"
 LIBRARY_ENTRY_PARAM_DESCRIPTION = "省略时只返回该版本的条目标题目录"
 ATTACH_MODULE_LABEL_PARAM_DESCRIPTION = "可选：界面显示名"

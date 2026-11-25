@@ -49,7 +49,6 @@ from tau_agent.session import (
     CustomMessageEntry,
     JsonlSessionStorage,
     LabelEntry,
-    LeafEntry,
     MessageEntry,
     ModelChangeEntry,
     SessionEntry,

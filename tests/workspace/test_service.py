@@ -153,7 +153,7 @@ def test_finish_failed_keeps_written_files_and_records_them(tmp_path: Path) -> N
     workspace, repo = _setup(tmp_path)
     session = WriteSession(workspace, instruction="改角色小传")
     session.prepare()
-    workspace.write("设定集/角色小传/管家.md", "# 管家\n\n管家，五十岁。\n", expected_digest=None)
+    workspace.write("正文/0005 管家.md", "# 管家\n\n管家，五十岁。\n", expected_digest=None)
 
     result = session.finish("failed")
 
@@ -161,7 +161,7 @@ def test_finish_failed_keeps_written_files_and_records_them(tmp_path: Path) -> N
     assert result.status == "failed"
     assert result.recording == "committed"
     assert _subjects(repo)[0] == "写作（失败）：改角色小传"
-    assert "管家" in (workspace.root / "设定集/角色小传/管家.md").read_text(encoding="utf-8")
+    assert "管家" in (workspace.root / "正文/0005 管家.md").read_text(encoding="utf-8")
 
 
 def test_finish_reports_unrecorded_when_git_fails(
@@ -198,8 +198,8 @@ def test_finish_reports_unrecorded_when_history_moves(tmp_path: Path) -> None:
     workspace.create_chapter("雨夜", "# 雨夜\n")
     # 另一进程改了别的文件并提交：HEAD 前进，但本轮改动还没记录。
     digest = None
-    workspace.write("设定集/线索.md", "# 线索\n\n门口有雪。\n", expected_digest=digest)
-    _git(workspace.root, "add", "-A", "--", "设定集")
+    workspace.write("正文/0003 脚印.md", "# 线索\n\n门口有雪。\n", expected_digest=digest)
+    _git(workspace.root, "add", "--", "正文/0003 脚印.md")
     _git(workspace.root, "commit", "-m", "外部提交")
 
     result = session.finish()

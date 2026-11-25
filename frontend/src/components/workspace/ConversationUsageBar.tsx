@@ -1,3 +1,4 @@
+import { operationKey, pauseOperation } from "../../api/operations";
 /**
  * 输入框下方的两个用量入口（0.9 U3）。
  *
@@ -37,7 +38,6 @@ import {
   fetchConversationUsage,
   readCompaction,
   startCompaction,
-  stopCompaction,
   WorkspaceApiError,
 } from "../../api/workspace";
 
@@ -193,7 +193,8 @@ function ScopedUsageBar({
   const stop = useCallback(() => {
     if (!workspaceId || !conversationId || !operation || stopping) return;
     setStopping(true);
-    stopCompaction(workspaceId, conversationId, operation.operation_id)
+    pauseOperation(operation.operation_id, operationKey("compact-stop"))
+      .then(() => readCompaction(workspaceId, conversationId, operation.operation_id))
       .then(value => { setOperation(value); setLastOperation(value.operation_id); })
       .catch((error: unknown) => setNote(error instanceof Error ? error.message : "[CONTEXT_STOP_FAILED] 上下文压缩：停止失败。建议：重试停止。"))
       .finally(() => setStopping(false));

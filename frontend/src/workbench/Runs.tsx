@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Evidence, ReplyPreview, UnifiedTimeline, versionLabel } from "./Artifacts";
+import { Evidence, ReplyPreview, UnifiedTimeline } from "./Artifacts";
 import { PAGE_SIZE, post, request, type Check, type Comparison, type Issue, type RunDetail, type RunPage, type TaskDetail, type TaskKey, runUrl, taskUrl, url, useResource } from "./api";
 import { GraderRule, TaskDrawer } from "./Tasks";
 import { Card, Data, Notice, Verdict, displayDate, navigate, stateLabel } from "./ui";
@@ -261,7 +261,7 @@ export function RunView({ id, issues, onLaunch, onCreateIssue, refreshLists }: {
 
     <Card title="检查判定与实际产物" hint="代码自动判定 + 语义原地复核">
       {detail.report_versions.length > 0 && <label>报告版本<select value={reportVersion} onChange={e => setReportVersion(e.target.value)}>
-        <option value="">当前报告</option>{detail.report_versions.map(version => <option key={version} value={version}>{versionLabel(version)}</option>)}
+        <option value="">当前报告</option>{detail.report_versions.map(version => <option key={version} value={version}>{version}</option>)}
       </select></label>}
       <Notice {...historical} />
       {hasReply && <details className="wb-run-details" onToggle={event => setReplyOpen(event.currentTarget.open)}>
@@ -317,7 +317,7 @@ export function RunView({ id, issues, onLaunch, onCreateIssue, refreshLists }: {
           {detail.run.task && detail.evidence_versions.length > 0 && detail.run.execution_status !== "running" && !reportVersion && <>
             <label htmlFor="wb-regrade-version">重判证据版本</label>
             <select id="wb-regrade-version" value={evidenceVersion || detail.evidence_version || detail.evidence_versions.at(-1) || ""} onChange={e => setEvidenceVersion(e.target.value)}>
-              {detail.evidence_versions.map(version => <option key={version} value={version}>{versionLabel(version)}</option>)}
+              {detail.evidence_versions.map(version => <option key={version} value={version}>{version}</option>)}
             </select>
             <button type="button" className="wb-fit" disabled={action.busy} onClick={() => void updateRun("regrade", { evidence_version: evidenceVersion || detail.evidence_version || detail.evidence_versions.at(-1) })}>用所选证据重判本轮（不重跑模型）</button>
           </>}

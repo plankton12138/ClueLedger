@@ -11,8 +11,8 @@ from pathlib import Path
 import pytest
 
 from hastings.workspace.assembly import Exclusion
-from hastings.workspace.disclosure import ObservedEvidence
 from hastings.workspace.errors import WorkspaceError
+from hastings.workspace.evidence import ObservedEvidence
 from hastings.workspace.files import Workspace
 from hastings.workspace.glossary import (
     GlossaryStore,
@@ -46,7 +46,6 @@ aliases: [林静]
 def _workspace(tmp_path: Path) -> Workspace:
     workspace = Workspace.create(tmp_path / "雪山旅馆")
     workspace.write("正文/0001 雨夜.md", "第一章 雨夜\n\n雪山旅馆的灯亮着。", expected_digest=None)
-    workspace.write("设定集/角色小传/林静.md", _PERSON, expected_digest=None)
     return workspace
 
 
@@ -70,12 +69,6 @@ def _term(workspace: Workspace, *, term: str = "雪山旅馆", chapter: int = 1)
     )
 
 
-def test_declared_names_become_person_terms(tmp_path: Path) -> None:
-    state = build_glossary(_workspace(tmp_path))
-    entity = next(term for term in state.terms if term.term == "林静")
-    assert entity.kind == "person"
-    assert entity.aliases == ("林医生",)
-    assert entity.source == "declared"
 
 
 def test_published_term_carries_its_evidence(tmp_path: Path) -> None:
@@ -108,14 +101,6 @@ def test_stale_term_is_dropped_with_a_warning(tmp_path: Path) -> None:
     assert any("已失效" in warning for warning in state.warnings)
 
 
-def test_alias_pointing_at_another_person_is_a_conflict(tmp_path: Path) -> None:
-    workspace = _workspace(tmp_path)
-    workspace.write("设定集/角色小传/佐藤警部.md", _OTHER, expected_digest=None)
-    state = build_glossary(workspace)
-    # 一个角色的正名同时是另一个角色的别名：按「正名被占用」报出。
-    assert [(conflict.term, conflict.kind) for conflict in state.conflicts] == [
-        ("林静", "name_collision")
-    ]
 
 
 def test_term_introduced_later_is_not_listed_yet(tmp_path: Path) -> None:

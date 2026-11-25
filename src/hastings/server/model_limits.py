@@ -29,7 +29,7 @@ import hashlib
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol, cast
 
-from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, field_validator
 
 from hastings.server.model_catalog import catalog_capacity
 from hastings.server.provider_catalog import ProviderApi
@@ -41,7 +41,6 @@ __all__ = [
     "InputBudget",
     "ModelCapacity",
     "LimitProfile",
-    "ModelLimitOverride",
     "ModelLimits",
     "resolve_input_budget",
     "resolve_model_limits",
@@ -82,38 +81,6 @@ def _validate_integer(value: object, info: Any) -> object:
     if value < floor:
         raise ValueError(_invalid(f"{info.field_name} 不能小于 {floor}"))
     return value
-
-
-class ModelLimitOverride(BaseModel):
-    """作者为某个精确模型填的容量；未填的项保持未知。
-
-    1.0.2 起只作旧配置的兼容读取：解析时不再采用这些值，也不允许新增手填入口。
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    context_window_tokens: int | None = None
-    max_input_tokens: int | None = None
-    max_output_tokens: int | None = None
-    #: 预留多少输出空间；不填时用运行时实际上限，仍小于模型的最大输出。
-    output_reserve_tokens: int | None = None
-    #: 安全余量；不填时按窗口比例计算。
-    safety_tokens: int | None = None
-
-    @field_validator(*_CAPACITY_FIELDS, "safety_tokens", mode="before")
-    @classmethod
-    def _positive_integer(cls, value: object, info: Any) -> object:
-        return _validate_integer(value, info)
-
-    @model_validator(mode="after")
-    def _reserve_within_output(self) -> ModelLimitOverride:
-        if (
-            self.max_output_tokens is not None
-            and self.output_reserve_tokens is not None
-            and self.output_reserve_tokens > self.max_output_tokens
-        ):
-            raise ValueError(_invalid("回复预留超过模型的最大输出"))
-        return self
 
 
 class ModelCapacity(BaseModel):
@@ -275,7 +242,6 @@ class LimitProfile(Protocol):
     name: str
     api: ProviderApi
     catalog_id: str
-    model_limits: dict[str, ModelLimitOverride]
     model_metadata: dict[str, ModelCapacity]
 
 
@@ -294,7 +260,7 @@ def resolve_model_limits(
 ) -> ModelLimits:
     """按精确模型名解析容量，再与项目预算合成有效上限。
 
-    依次查服务商返回、内置目录；旧手工覆盖不再生效，都没有就是模型容量未知。
+    依次查服务商返回、内置目录，都没有就是模型容量未知。
     """
     reported = profile.model_metadata.get(model)
     builtin = catalog_capacity(profile.catalog_id, model)

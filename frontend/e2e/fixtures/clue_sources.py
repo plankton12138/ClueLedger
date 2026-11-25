@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 from hastings.workspace.clues import ClueEntry, ClueStore, publish_clues
-from hastings.workspace.disclosure import ObservedEvidence
+from hastings.workspace.evidence import ObservedEvidence
 from hastings.workspace.files import Workspace
 
 workspace = Workspace.open(Path(sys.argv[1]))

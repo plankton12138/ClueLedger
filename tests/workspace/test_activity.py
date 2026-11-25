@@ -23,7 +23,7 @@ from hastings.workspace.files import Workspace
 from hastings.workspace.git import GitRepo
 from hastings.workspace.model_activity import RecordedProvider
 from hastings.workspace.service import TurnService, WriteSession
-from hastings.workspace.state import ConversationStore, RecentWorkspaces, conversation_root
+from hastings.workspace.state import ConversationStore, RecentWorkspaces, workspace_state_root
 from tau_agent.messages import AssistantMessage, TextContent, ToolCall, UserMessage
 from tau_agent.provider_events import (
     AssistantDoneEvent,
@@ -575,7 +575,7 @@ def test_activity_api_real_operations_validation_export_and_workspace_isolation(
             "capture_inputs"
         ]
         assert client.delete(base + "/activity/details").json()["removed"] == 0
-        root = conversation_root(book.root, first)
+        root = workspace_state_root(book.root, first)
         assert (root / "activity/operations.jsonl").exists()
 
 

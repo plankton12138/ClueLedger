@@ -74,9 +74,6 @@ class CompactionEntry(BaseSessionEntry):
 
     type: Literal["compaction"] = "compaction"
     summary: str
-    # Legacy Tau sessions stored every replaced id. Keep accepting and replaying
-    # that shape, but omit the empty compatibility field from new JSONL records.
-    replaces_entry_ids: list[str] = Field(default_factory=list, exclude_if=lambda ids: not ids)
     first_kept_entry_id: str | None = None
     tokens_before: int | None = None
     usage: Usage | None = None
@@ -105,13 +102,6 @@ class LabelEntry(BaseSessionEntry):
     label: str | None = None
 
 
-class LeafEntry(BaseSessionEntry):
-    """A legacy active-tip pointer retained only for deserialization."""
-
-    type: Literal["leaf"] = "leaf"
-    entry_id: str | None = None
-
-
 class SessionInfoEntry(BaseSessionEntry):
     """Basic session metadata entry."""
 
@@ -137,7 +127,6 @@ type SessionEntry = Annotated[
     | CompactionEntry
     | BranchSummaryEntry
     | LabelEntry
-    | LeafEntry
     | SessionInfoEntry
     | CustomEntry,
     Field(discriminator="type"),

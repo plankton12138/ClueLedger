@@ -349,15 +349,3 @@ def test_storage_kind_reports_session_for_memory_store() -> None:
         def save(self, ref: str, secret: str) -> None: ...
 
     assert credential_storage_kind(_KeyringLike()) == "system"
-
-
-def test_legacy_plaintext_connection_is_migrated_on_load(tmp_path: Path) -> None:
-    service, book, store, path = _service(tmp_path, LEGACY)
-
-    connection = service.view().connections[0]
-
-    assert connection.has_key is True
-    assert "sk-legacy-key" not in path.read_text(encoding="utf-8")
-    profile = book.profile("deepseek")
-    assert profile is not None
-    assert store.load(profile.credential_ref) == "sk-legacy-key"

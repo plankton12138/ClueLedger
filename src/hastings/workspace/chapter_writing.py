@@ -109,7 +109,7 @@ def save_chapter_prose(
     change = StoryChangeSet(
         id=new_id("change"),
         base_revision=variant.revision,
-        operations=_refresh_binding_operations(variant, path, normalized, new_digest),
+        operations=refresh_binding_operations(variant, path, normalized, new_digest),
         prose_patches=[patch],
         requested_scope=f"chapter-save:{chapter_id}:{draft_revision}".rstrip(":"),
     )
@@ -155,7 +155,7 @@ def save_chapter_prose(
     )
 
 
-def _refresh_binding_operations(
+def refresh_binding_operations(
     variant: StoryVariant, path: str, text: str, digest: str
 ) -> list[StoryOperation]:
     """正文保存时按唯一引文重定位已有绑定；缺失或歧义保留原引用，由索引显示状态。"""

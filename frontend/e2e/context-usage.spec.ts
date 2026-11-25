@@ -46,7 +46,7 @@ async function prepare(page: Page, workspace: string) {
     await route.fulfill({ status: 202, json: operation });
   });
   await page.route(`${prefix}/conversations/${ids[0]}/compactions/op_usage`, route => route.fulfill({ json: operation }));
-  await page.route(`${prefix}/conversations/${ids[0]}/compactions/op_usage/stop`, async route => {
+  await page.route("**/api/operations/op_usage/pause", async route => {
     stops++; operation = { ...operation, state: "stopped", note: "压缩已取消；当前上下文没有变化。" };
     await route.fulfill({ json: operation });
   });

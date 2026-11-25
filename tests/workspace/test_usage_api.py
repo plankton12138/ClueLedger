@@ -13,7 +13,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from hastings.server.file_app import create_workspace_app
-from hastings.workspace.state import ConversationStore, RecentWorkspaces, conversation_root
+from hastings.workspace.state import ConversationStore, RecentWorkspaces, workspace_state_root
 
 
 def _unconfigured_model() -> tuple[object, str]:
@@ -51,7 +51,7 @@ def _setup(
     opened = client.post("/api/file-workspaces", json={"path": str(root), "create": True})
     assert opened.status_code == 200
     workspace_id = str(opened.json()["id"])
-    store = ConversationStore(conversation_root(state_root, workspace_id))
+    store = ConversationStore(workspace_state_root(state_root, workspace_id))
     accepted = store.create_with_first_turn(text="写第一章", request_key="k1", turn_id="t1")
     # 补一条终态：否则第一次读取时服务会把「没有结束事件的轮次」按中断收尾，
     # 那是恢复逻辑的正常行为，和用量读取无关。

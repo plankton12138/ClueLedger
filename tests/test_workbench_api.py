@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from eval.benchmark import evaluate as grader
 from eval.benchmark import workbench_api, workbench_runner
-from eval.benchmark.workbench_history import BASELINE_ID, trace_view
+from eval.benchmark.workbench_history import trace_view
 from eval.benchmark.workbench_store import Store
 from fastapi.testclient import TestClient
 
@@ -146,186 +146,18 @@ def test_final_summary_write_failure_recovers_published_terminal_run(
         assert updated["run"]["model"] == "local-fixture"
 
 
-@pytest.fixture
-def legacy_archive(tmp_path):
-    directory = tmp_path / "02-completed"
-    directory.mkdir()
-
-    def write(name, data):
-        (directory / name).write_text(json.dumps(data), encoding="utf-8")
-
-    manifest = tmp_path / "index.json"
-    manifest.write_text(
-        json.dumps(
-            {
-                "archive_version": 1,
-                "runs": [
-                    {
-                        "run_id": BASELINE_ID,
-                        "turn_id": BASELINE_ID,
-                        "kind": "task",
-                        "task": SELECTION,
-                        "execution_status": "completed",
-                        "started_at": "2026-11-21T11:00:00+08:00",
-                        "verdict": "pass",
-                    }
-                ],
-            }
-        ),
-        encoding="utf-8",
-    )
-    text = "A saved structure."
-    original = {
-        "task_id": "T01",
-        "task_revision": 1,
-        "preflight": {"valid": True},
-        "run": {"turn_id": BASELINE_ID, "status": "completed"},
-        "workspace_before": {},
-        "workspace_after": {},
-        "modules_after": {"library_module_ids": [], "binding_ids": []},
-    }
-    current = {
-        **original,
-        "workspace_after": {"STRUCTURE.md": hashlib.sha256(text.encode()).hexdigest()},
-        "structure_text": text,
-        "assistant_reply": "Saved it.",
-    }
-    task = grader.read_json(grader.TASK_PATH)
-    checks = {key: {"verdict": "pass", "reason": "Checked."} for key in task["llm_graders"]}
-    write("evidence-original.json", original)
-    write("evidence.json", current)
-    write(
-        "human-bound.json", {"evidence_sha256": grader.evidence_sha256(current), "checks": checks}
-    )
-    write("report-reviewed.json", grader.evaluate(task, current, checks, None))
-    state = tmp_path / "state"
-    app = workbench_api.create_app(state, history=manifest)
-    with TestClient(app, base_url="http://127.0.0.1") as client:
-        yield client, state, write, current
 
 
-def test_legacy_verdict_drops_stale_review_when_capture_changes(legacy_archive):
-    client, _, write, current = legacy_archive
-    url = f"/api/runs/{BASELINE_ID}"
-    checked = client.get(url).json()
-    assert checked["report"]["verdict"] == "pass"
-    assert checked["review_status"] == "reviewed"
-    changed = {**current, "assistant_reply": "A different capture."}
-    write("evidence.json", changed)
-    detail = client.get(url).json()
-    assert detail["evidence_sha256"] == grader.evidence_sha256(changed)
-    assert detail["report"]["verdict"] == "inconclusive"
-    assert detail["run"]["verdict"] != "pass"
-    assert detail["review_status"] == "pending"
-    assert client.get("/api/runs").json()["items"][0]["verdict"] != "pass"
 
 
-@pytest.mark.parametrize("damage", ["truncated", "unreadable", "malformed"])
-def test_runs_list_isolates_bad_legacy_evidence(legacy_archive, tmp_path, monkeypatch, damage):
-    client, _, write, current = legacy_archive
-    manifest = tmp_path / "index.json"
-    history = json.loads(manifest.read_bytes())
-    history["runs"].append(
-        {
-            "run_id": "other",
-            "kind": "regression",
-            "execution_status": "completed",
-            "started_at": "2026-11-21T12:00:00+08:00",
-            "verdict": "pass",
-        }
-    )
-    manifest.write_text(json.dumps(history), encoding="utf-8")
-    before = {row["run_id"]: row for row in client.get("/api/runs").json()["items"]}
-    assert before[BASELINE_ID]["verdict"] == "pass"
-    evidence = tmp_path / "02-completed" / "evidence.json"
-    if damage == "truncated":
-        evidence.write_text("{", encoding="utf-8")
-    elif damage == "malformed":
-        write("evidence.json", {**current, "run": None})
-    else:
-        read_bytes = Path.read_bytes
-
-        def deny_evidence(path):
-            if path == evidence:
-                raise PermissionError("private attachment path")
-            return read_bytes(path)
-
-        monkeypatch.setattr(Path, "read_bytes", deny_evidence)
-
-    response = client.get("/api/runs")
-    assert response.status_code == 200
-    after = {row["run_id"]: row for row in response.json()["items"]}
-    assert after.keys() == before.keys()
-    assert after["other"] == before["other"]
-    assert after[BASELINE_ID]["execution_status"] == "completed"
-    assert after[BASELINE_ID]["verdict"] is None
-    assert after[BASELINE_ID].get("review_status") != "reviewed"
 
 
-def test_failed_legacy_regrade_does_not_publish_original_as_current(legacy_archive):
-    client, state, write, current = legacy_archive
-    url = f"/api/runs/{BASELINE_ID}"
-    write("evidence.json", {**current, "assistant_reply": "Stale bound review."})
-    before = client.get(url).json()
-    response = client.post(
-        f"{url}/regrade", json={"evidence_version": "legacy-original"}, headers=INTENT
-    )
-    assert response.status_code == 409
-    assert client.get(url).json() == before
-    assert Store(state / "revisions").current(BASELINE_ID) is None
 
 
-def test_malformed_legacy_review_is_unverified_and_cannot_be_imported(legacy_archive, tmp_path):
-    client, state, _, _ = legacy_archive
-    url = f"/api/runs/{BASELINE_ID}"
-    (tmp_path / "02-completed" / "human-bound.json").write_text("{", encoding="utf-8")
-    assert client.get(url).json()["review_status"] == "pending"
-    assert client.get("/api/runs").json()["items"][0]["verdict"] == "inconclusive"
-    response = client.post(
-        f"{url}/regrade", json={"evidence_version": "legacy-original"}, headers=INTENT
-    )
-    assert response.status_code == 409
-    assert Store(state / "revisions").current(BASELINE_ID) is None
 
 
-def test_legacy_regrade_publication_failure_preserves_prior_state(legacy_archive, monkeypatch):
-    client, state, _, _ = legacy_archive
-    url = f"/api/runs/{BASELINE_ID}"
-    before = client.get(url).json()
-    publish = Store._publish
-
-    def fail_regrade(path, packet, record):
-        if packet["report_version"] == "r-000000000003":
-            raise OSError("private filesystem details")
-        return publish(path, packet, record)
-
-    monkeypatch.setattr(Store, "_publish", staticmethod(fail_regrade))
-    response = client.post(
-        f"{url}/regrade", json={"evidence_version": "legacy-original"}, headers=INTENT
-    )
-    assert response.status_code == 409
-    assert "private filesystem details" not in response.text
-    assert Store(state / "revisions").current(BASELINE_ID) is None
-    assert client.get(url).json() == before
 
 
-def test_historical_report_metadata_is_for_its_bound_capture(legacy_archive):
-    client, _, _, _ = legacy_archive
-    url = f"/api/runs/{BASELINE_ID}"
-    response = client.post(
-        f"{url}/regrade", json={"evidence_version": "legacy-original"}, headers=INTENT
-    )
-    assert response.status_code == 200
-    current = response.json()
-    assert current["report"]["verdict"] == "pass"
-    assert current["review_status"] == "reviewed"
-    old = client.get(url, params={"report_version": current["report_versions"][-1]}).json()
-    assert old["evidence_sha256"] != current["evidence_sha256"]
-    assert old["report"]["verdict"] != "pass"
-    assert old["review_status"] == "pending"
-    assert not old["review_inputs"]
-    assert "structure_text" not in old["available_evidence"]
-    assert "assistant_reply" not in old["available_evidence"]
 
 
 @pytest.fixture

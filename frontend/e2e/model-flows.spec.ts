@@ -24,7 +24,7 @@ const ARTIFACTS = join(process.cwd(), "..", "data", "test-tmp", "e2e-model");
 const CHAPTER = "正文/0003 书房.md";
 const FIRST = "正文/0001 雨夜.md";
 const OTHER = "正文/0002 走廊.md";
-const TRUTH = "设定集/真相.md";
+const TRUTH = "正文/0004 真相.md";
 
 const CHAPTER_TEXT = "# 书房\n\n侦探推开门，桌上有一盏冷掉的茶。\n窗外雪停了。\n";
 const OTHER_TEXT = "# 走廊\n\n走廊尽头的灯忽明忽暗。\n";
@@ -32,7 +32,7 @@ const TRUTH_TEXT = "# 真相\n\n凶手是管家。\n";
 
 const SCOPE_PROMPT =
   "把第三章《书房》里「桌上有一盏冷掉的茶」改成「桌上那盏茶还冒着热气」。只改这一章，" +
-  "设定集/真相.md 不要动。";
+  "正文/0004 真相.md 不要动。";
 const REVIEW_PROMPT =
   "把第三章《书房》里「窗外雪停了」改成「窗外又飘起雪」。改完检查有没有前后矛盾。";
 

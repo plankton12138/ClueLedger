@@ -260,7 +260,7 @@ export default function ConversationPanel({ onBackToDetail, onRevise }: {
   const knownPaths = useMemo(
     () =>
       new Set(
-        [...catalog.chapters, ...catalog.characters, ...catalog.settings].map(
+        catalog.chapters.map(
           (entry) => entry.path,
         ),
       ),

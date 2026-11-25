@@ -950,8 +950,6 @@ class StoryStore:
             for patch in reversed(group):
                 text = text[: patch.start] + patch.replacement + text[patch.end :]
             text = normalize_newlines(text)
-            if not deleting:
-                self.workspace._reject_invalid_metadata(path, text)
             target = "absent" if deleting else digest_bytes(text.encode("utf-8"))
             rows.append(
                 {
@@ -1076,8 +1074,6 @@ class StoryStore:
                 or self._prose_state(row["path"], variant_id)[0] not in accepted
             ):
                 raise self._external_change()
-            if row["after"] != "absent":
-                self.workspace._reject_invalid_metadata(row["path"], row["text"])
 
     def _apply_prose(self, rows: list[dict[str, Any]]) -> None:
         # 先检查全部文件，再替换；恢复时只接受原状态或已决定的目标状态。

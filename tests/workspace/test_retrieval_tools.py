@@ -11,8 +11,8 @@ import pytest
 from hastings.library import EntryDraft, ModuleLibrary
 from hastings.library.bindings import AssemblyService
 from hastings.workspace.agent import RunContext, build_tools
-from hastings.workspace.disclosure import ObservedEvidence
 from hastings.workspace.errors import WorkspaceError
+from hastings.workspace.evidence import ObservedEvidence
 from hastings.workspace.files import Workspace
 from hastings.workspace.git import GitRepo
 from hastings.workspace.module_assembly import AssemblyStore
@@ -153,12 +153,12 @@ async def test_record_read_does_not_satisfy_a_required_file_reference(tmp_path: 
     workspace, tools, _, facts = _setup(tmp_path)
     GitRepo(workspace.root).init()
     workspace.write("正文/0002 第二章.md", "# 第二章\n\n新的证词。\n", expected_digest=None)
-    workspace.write("设定集/线索.md", "# 线索\n\n门锁有擦痕。\n", expected_digest=None)
+    workspace.write("正文/0003 脚印.md", "# 线索\n\n门锁有擦痕。\n", expected_digest=None)
     await _call(
         tools["register_references"],
         references=[
             {
-                "path": "设定集/线索.md",
+                "path": "正文/0003 脚印.md",
                 "kind": "author_text",
                 "quote": "写第一章。",
                 "required": True,
@@ -189,8 +189,8 @@ async def test_record_read_does_not_satisfy_a_required_file_reference(tmp_path: 
         )
     assert blocked.value.code == "REFERENCE_NOT_FULLY_READ_CONFLICT"
 
-    reference = workspace.read("设定集/线索.md")
-    await _call(tools["read_file"], path="设定集/线索.md")
+    reference = workspace.read("正文/0003 脚印.md")
+    await _call(tools["read_file"], path="正文/0003 脚印.md")
     written = await _call(
         tools["write_file"],
         path="正文/0002 第二章.md",

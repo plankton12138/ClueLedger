@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 from hastings.workspace.files import Workspace
-from hastings.workspace.state import conversation_root
+from hastings.workspace.state import workspace_state_root
 from hastings.workspace.story_models import FORMAT_VERSION
 from hastings.workspace.story_store import StoryStore
 from hastings.workspace.writing_actions import create_chapter
@@ -23,7 +23,7 @@ def main() -> None:
     if not structure.exists():
         structure.write_text("## 铁律\n\n测试用结构。\n", encoding="utf-8")
     store = StoryStore(
-        conversation_root(Path(state_root), workspace_id),
+        workspace_state_root(Path(state_root), workspace_id),
         workspace,
         format_version=FORMAT_VERSION,
     )

@@ -13,9 +13,8 @@ import pytest
 import hastings.workspace.retrieval as retrieval_module
 from hastings.library import EntryDraft, ModuleLibrary
 from hastings.library.bindings import AssemblyService
-from hastings.workspace.chapter_index import ChapterIndexDraft, ChapterIndexStore, IndexEvidence
-from hastings.workspace.disclosure import ObservedEvidence
 from hastings.workspace.errors import WorkspaceError
+from hastings.workspace.evidence import ObservedEvidence
 from hastings.workspace.files import Workspace
 from hastings.workspace.materials import SourceRef
 from hastings.workspace.module_assembly import Assembly, AssemblyStore
@@ -235,42 +234,6 @@ def test_uninstalled_module_is_reported_not_silently_queried(tmp_path: Path) -> 
     assert any("不在本轮装配" in warning for warning in view["warnings"])
 
 
-def test_observations_keep_source_and_drop_stale_ones(tmp_path: Path) -> None:
-    library = _library(tmp_path)
-    workspace = _workspace(tmp_path)
-    created = _create(
-        library,
-        name="主角团",
-        entries=[EntryDraft("lin", "character", "林静", "法医。", (), {})],
-        key="create-1",
-    )
-    assembly = _bind(workspace, library, created)
-    root = tmp_path / "state"
-    view = workspace.read(FIRST)
-    quote = "林静在书房。"
-    start = view.text.index(quote)
-    ChapterIndexStore(root).publish(
-        ChapterIndexDraft(
-            source_path=FIRST,
-            source_digest=view.digest,
-            summary="林静深夜在书房。",
-            evidence=(IndexEvidence(index=1, start=start, end=start + len(quote), quote=quote),),
-        ),
-        expected_source=SourceRef(FIRST, view.digest),
-    )
-
-    found = query_materials(
-        workspace, root, assembly, library, MaterialQuery(text="书房", kinds=("chapter_summary",))
-    )
-    assert found["items"][0]["source"] == "legacy_unverified"
-    assert found["items"][0]["kind"] == "chapter_summary"
-
-    workspace.write(FIRST, _TEXT_FIRST + "另一句。\n", expected_digest=view.digest)
-    stale = query_materials(
-        workspace, root, assembly, library, MaterialQuery(text="书房", kinds=("chapter_summary",))
-    )
-    assert stale["items"] == []
-    assert any("旧版概览" in warning for warning in stale["warnings"])
 
 
 def test_story_events_keep_testimony_and_support_entity_filter(tmp_path: Path) -> None:

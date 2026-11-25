@@ -14,7 +14,6 @@ from hastings.server.model_limits import (
     DEFAULT_PROJECT_INPUT_TOKENS,
     WORKER_OUTPUT_TOKENS,
     ModelCapacity,
-    ModelLimitOverride,
     resolve_model_limits,
 )
 from hastings.server.provider_config import (
@@ -31,7 +30,6 @@ def profile(
     *,
     catalog_id: str = "",
     metadata: dict[str, ModelCapacity] | None = None,
-    **limits: ModelLimitOverride,
 ) -> ProviderProfile:
     return ProviderProfile(
         name="deepseek",
@@ -39,7 +37,6 @@ def profile(
         api="openai-completions",
         default_model="deepseek-chat",
         catalog_id=catalog_id,
-        model_limits=dict(limits),
         model_metadata=dict(metadata or {}),
     )
 
@@ -100,25 +97,6 @@ def test_smaller_explicit_input_limit_wins() -> None:
     assert limits.input_limit() == 32_000
 
 
-def test_legacy_manual_budget_overrides_are_ignored() -> None:
-    limits = resolve_model_limits(
-        profile(
-            catalog_id="deepseek",
-            **{
-                "deepseek-chat": ModelLimitOverride(
-                    context_window_tokens=64_000,
-                    max_output_tokens=8_192,
-                    output_reserve_tokens=8_192,
-                    safety_tokens=1_000,
-                )
-            },
-        ),
-        "deepseek-chat",
-    )
-    assert limits.source == "catalog"
-    assert limits.context_window_tokens == 131_072
-    assert limits.output_reserve_tokens == WORKER_OUTPUT_TOKENS
-    assert limits.safety_tokens != 1_000
 
 
 def test_limits_are_per_exact_model_not_per_prefix() -> None:
@@ -250,33 +228,8 @@ def test_provider_reported_capacity_beats_catalog_and_fills_remaining_fields() -
     assert limits.max_output_tokens == 8_192
 
 
-def test_legacy_manual_override_does_not_replace_reported_capacity() -> None:
-    """旧手动容量不再影响服务商返回值。"""
-    provider = profile(
-        catalog_id="deepseek",
-        metadata={"deepseek-chat": ModelCapacity(context_window_tokens=64_000)},
-        **{"deepseek-chat": ModelLimitOverride(context_window_tokens=32_000)},
-    )
-
-    limits = resolve_model_limits(provider, "deepseek-chat")
-
-    assert limits.source == "metadata"
-    assert limits.context_window_tokens == 64_000
-    assert limits.max_output_tokens == 8_192
 
 
-def test_legacy_manual_override_does_not_replace_catalog() -> None:
-    """旧手动容量不再影响内置目录。"""
-    provider = profile(
-        catalog_id="deepseek",
-        **{"deepseek-chat": ModelLimitOverride(context_window_tokens=100_000)},
-    )
-
-    limits = resolve_model_limits(provider, "deepseek-chat")
-
-    assert limits.source == "catalog"
-    assert limits.context_window_tokens == 131_072
-    assert limits.max_output_tokens == 8_192
 
 
 def test_revision_changes_when_capacity_changes() -> None:
@@ -314,25 +267,19 @@ def test_revision_distinguishes_models_on_the_same_connection() -> None:
         ("context_window_tokens", -1),
         ("max_input_tokens", 0),
         ("max_output_tokens", 0),
-        ("output_reserve_tokens", 0),
-        ("safety_tokens", -1),
     ],
 )
 def test_non_positive_capacity_is_rejected(field: str, value: int) -> None:
     with pytest.raises(ValueError, match="MODEL_LIMITS_INVALID"):
-        ModelLimitOverride(**{field: value})
+        ModelCapacity(**{field: value})
 
 
-def test_reserve_larger_than_output_cap_is_rejected() -> None:
-    """预留比模型能输出的还多，说明配置本身矛盾。"""
-    with pytest.raises(ValueError, match="MODEL_LIMITS_INVALID"):
-        ModelLimitOverride(max_output_tokens=4_096, output_reserve_tokens=8_192)
 
 
 def test_booleans_are_not_accepted_as_capacity() -> None:
     """``True`` 在 Python 里等于 1，当成容量会算出毫无意义的预算。"""
     with pytest.raises(ValueError, match="MODEL_LIMITS_INVALID"):
-        ModelLimitOverride(context_window_tokens=True)  # type: ignore[arg-type]
+        ModelCapacity(context_window_tokens=True)  # type: ignore[arg-type]
 
 
 def test_limits_dict_keeps_null_for_unknown_fields() -> None:
@@ -387,7 +334,6 @@ def test_config_without_limits_still_loads(tmp_path) -> None:
 
     config = load_server_config(path)
 
-    assert config.providers[0].model_limits == {}
     assert config.providers[0].model_metadata == {}
     # 没有 context_policy 时取默认值：null 不等于关闭保护。
     assert config.context_policy.max_input_tokens == DEFAULT_PROJECT_INPUT_TOKENS
@@ -454,17 +400,6 @@ def test_config_reads_provider_reported_capacity(tmp_path) -> None:
     assert limits.max_output_tokens == 8_192
 
 
-def test_legacy_config_loads_but_manual_limits_are_ignored(tmp_path) -> None:
-    path = tmp_path / "config.yaml"
-    path.write_text(WITH_LIMITS, encoding="utf-8")
-
-    loaded = load_server_config(path).providers[0]
-    limits = resolve_model_limits(loaded, "deepseek-chat")
-
-    assert loaded.model_limits  # 兼容读取旧配置，不让手动值参与解析。
-    assert limits.source == "unknown"
-    assert limits.context_window_tokens is None
-    assert limits.max_output_tokens is None
 
 
 def test_snapshot_carries_the_limits_of_its_own_model() -> None:

@@ -917,3 +917,52 @@ def test_reader_still_rejects_stale_prose_binding(store: StoryStore) -> None:
         assemble_reader_input(variant, "n1", prose={path: ("stale", text)})
 
     assert caught.value.code == "STORY_READER_SOURCE_CONFLICT"
+
+
+def test_current_format_reader_uses_only_chapters_in_frozen_prefix(tmp_path: Path) -> None:
+    import asyncio
+
+    from hastings.workspace.story_context import assemble_chapter_reader_input
+    from hastings.workspace.story_models import (
+        AddChapterPlan,
+        AddInformationThread,
+        ChapterPlan,
+        InformationThread,
+    )
+
+    provider = CaptureProvider()
+    workspace, conversations, service = _service(tmp_path, provider)
+    store = StoryStore(conversations.root, workspace, format_version=5)
+    first = workspace.write("正文/0001 手套.md", "前台的手套还在滴水。", expected_digest=None)
+    later = workspace.write("正文/0002 对质.md", "管家在雪地里搬过尸体。", expected_digest=None)
+    commit(
+        store,
+        [
+            AddChapterPlan(plan=ChapterPlan(id="first", order=1, prose_path=first.path)),
+            AddChapterPlan(plan=ChapterPlan(id="later", order=2, prose_path=later.path)),
+            AddInformationThread(
+                thread=InformationThread(id="truth", summary="作者计划", author_truth=later.text)
+            ),
+        ],
+        key="chapter-reader-seed",
+    )
+    request = StoryRequest(purpose="reader_preview", reader_cutoff="first")
+    frozen = freeze_story_context(store, request)
+    assert StoryContextSnapshot.from_dict(frozen.to_dict()) == frozen
+
+    async def scenario() -> None:
+        info = await service.accept_reader("chapter-reader", cutoff="first")
+        await service.wait(info.turn_id)
+
+    asyncio.run(scenario())
+    model_request = provider.requests[0]
+    assert model_request["tools"] == []
+    assert len(model_request["messages"]) == 1
+    assert first.text in model_request["system"]
+    assert later.text not in model_request["system"]
+    assert "作者计划" not in model_request["system"]
+
+    workspace.write(first.path, "正文已被修改。", expected_digest=first.digest)
+    with pytest.raises(WorkspaceError) as error:
+        assemble_chapter_reader_input(store.require_variant(MAIN_VARIANT_ID), frozen, store)
+    assert error.value.code == "STORY_READER_SOURCE_CONFLICT"

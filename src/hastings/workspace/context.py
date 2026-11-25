@@ -1,24 +1,16 @@
 """按任务用途装配作品目录、已装模块、参考材料与写作要求。
 
-模块只注入精确版本的短目录，原文通过模块工具读取。作品文件目录只列实际存在的文件；
-旧版线索、真相与小传仅作兼容来源，不为新作品注入缺失文件或旧结构创建提示。
-分区按渲染后的字符数计预算；旧设定过长时给出截断说明与继续读取入口。
+模块只注入精确版本的短目录，原文通过模块工具读取。分区按渲染后的字符数计预算。
 作者设定、未来计划和正文已经披露的事实分别处理，不互相推断。
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
-from hastings.library.imports import imported_paths
-from hastings.prompts.authoring import AUTHORING_INSTRUCTIONS, LEGACY_FILE_INSTRUCTIONS
+from hastings.prompts.authoring import AUTHORING_INSTRUCTIONS
 from hastings.prompts.sections import (
     CATALOG_CHAPTERS_HEAD,
-    CATALOG_CHARACTERS_HEAD,
-    CATALOG_LEGACY_HEAD,
     CATALOG_MISSING,
     CATALOG_NO_CHAPTERS,
-    CATALOG_SETTINGS_HEAD,
     IDEAS_HEAD,
     IDEAS_TRUNCATED_NOTE,
     MATERIALS_EMPTY,
@@ -26,7 +18,6 @@ from hastings.prompts.sections import (
     MATERIALS_UNREAD,
     MATERIALS_UNREAD_TRAILER,
     PARTITION_TITLES,
-    SETTINGS_NOT_WRITTEN,
     catalog_truncated_note,
     catalog_warning_note,
     history_facts_text,
@@ -37,9 +28,6 @@ from hastings.prompts.sections import (
     materials_partial_note,
     materials_selected_note,
     selected_path_note,
-    settings_not_loaded_note,
-    settings_read_entry,
-    settings_truncated_note,
 )
 from hastings.workspace.assembly import (
     CATALOG_BUDGET,
@@ -51,8 +39,6 @@ from hastings.workspace.assembly import (
     LEDGER_INJECT_BUDGET,
     MATERIALS_BUDGET,
     MODULES_BUDGET,
-    ROSTER_BUDGET,
-    STATE_BUDGET,
     STORY_BUDGET,
     STRUCTURE_INJECT_BUDGET,
     TIMELINE_BUDGET,
@@ -63,21 +49,7 @@ from hastings.workspace.assembly import (
     assemble,
     body_budget,
 )
-from hastings.workspace.assembly import (
-    SETTINGS_BUDGET as _SETTINGS_BUDGET,
-)
-from hastings.workspace.character_states import (
-    CharacterStateStore,
-    build_roster,
-    roster_section,
-)
 from hastings.workspace.clues import ClueStore, build_clues, clues_section
-from hastings.workspace.disclosure import (
-    DisclosureStore,
-    build_disclosure_state,
-    state_section,
-)
-from hastings.workspace.errors import WorkspaceError
 from hastings.workspace.files import Workspace
 from hastings.workspace.glossary import GlossaryStore, build_glossary, glossary_section
 from hastings.workspace.materials import (
@@ -86,115 +58,27 @@ from hastings.workspace.materials import (
     ContextSnapshot,
     MaterialSummary,
 )
-from hastings.workspace.metadata import ROLE_LABELS
 from hastings.workspace.state_store import state_chapter
 from hastings.workspace.style_io import style_partition
 from hastings.workspace.timeline import TimelineStore, build_timeline, timeline_section
 
 __all__ = [
     "IDEAS_BUDGET",
-    "SETTINGS_BUDGET",
     "build_assembled_context",
     "build_system_prompt",
     "catalog_section",
     "ideas_section",
     "materials_section",
-    "settings_section",
 ]
-
-#: 线索与真相装入提示词的总字符预算；角色正文按需读取。
-SETTINGS_BUDGET = _SETTINGS_BUDGET
-
-
-def settings_section(
-    workspace: Workspace,
-    *,
-    budget: int = SETTINGS_BUDGET,
-    title: str = PARTITION_TITLES["settings"],
-) -> str:
-    """仅为实际存在且未导入模块的旧版线索、真相生成文本块。
-
-    ``budget`` 是这一分区**渲染后**的字符上限，标题行也算在内。正文按剩余空间分配：
-    放得下就整段装入，放不下就截短并写明还剩多少，读取入口始终保留——长设定不能让
-    整个分区消失，否则模型既看不到内容，也不知道该去读哪里。
-    """
-    available = body_budget(title, budget)
-    imported = imported_paths(workspace)
-    sources = [
-        _setting_source(workspace, entry.path, entry.title)
-        for entry in workspace.catalog().settings
-        if entry.exists and entry.path not in imported
-    ]
-    longest = max((len(source.text) for source in sources), default=0)
-    if longest == 0:
-        return _render_settings(sources, [0 for _ in sources])
-    # 二分找每份正文都能容纳的上限：短设定整段装入，长设定按同一个上限截短，
-    # 避免把预算全部让给其中一份。
-    low, high = 0, longest
-    while low < high:
-        middle = (low + high + 1) // 2
-        if len(_render_settings(sources, _caps(sources, middle))) <= available:
-            low = middle
-        else:
-            high = middle - 1
-    rendered = _render_settings(sources, _caps(sources, low))
-    if len(rendered) > available:
-        # 连标题与读取入口都放不下：只留一份读取入口，不假装装入了内容。
-        return _settings_read_entry(sources)
-    return rendered
-
-
-def _caps(sources: list[_SettingSource], limit: int) -> list[int]:
-    return [min(len(source.text), limit) for source in sources]
-
-
-@dataclass(frozen=True, slots=True)
-class _SettingSource:
-    path: str
-    label: str
-    text: str
-
-
-def _setting_source(workspace: Workspace, path: str, label: str) -> _SettingSource:
-    try:
-        return _SettingSource(path=path, label=label, text=workspace.read(path).text.strip())
-    except WorkspaceError:
-        return _SettingSource(path=path, label=label, text="")
-
-
-def _render_settings(sources: list[_SettingSource], caps: list[int]) -> str:
-    blocks: list[str] = []
-    for source, cap in zip(sources, caps, strict=True):
-        header = f"### {source.label}（{source.path}）"
-        if not source.text:
-            blocks.append(f"{header}\n{SETTINGS_NOT_WRITTEN}")
-        elif cap >= len(source.text):
-            blocks.append(f"{header}\n{source.text}")
-        elif cap > 0:
-            remaining = len(source.text) - cap
-            blocks.append(f"{header}\n{source.text[:cap]}\n{settings_truncated_note(remaining)}")
-        else:
-            blocks.append(f"{header}\n{settings_not_loaded_note(len(source.text))}")
-    return "\n\n".join(blocks)
-
-
-def _settings_read_entry(sources: list[_SettingSource]) -> str:
-    paths = "、".join(f"`{source.path}`" for source in sources)
-    return settings_read_entry(paths)
 
 
 def catalog_section(workspace: Workspace) -> str:
-    """章节按文件名列出；旧版设定仅列出实际存在且未导入模块的文件。
+    """章节按文件名列出。
 
     条目过多时按行截断并说明还剩多少：目录只是定位材料，模型可以用 ``list_files``
     分页看其余条目，不必把整本书的文件名一次塞进提示词。
     """
     catalog = workspace.catalog()
-    imported = imported_paths(workspace)
-    characters = [
-        entry for entry in catalog.characters if entry.exists and entry.path not in imported
-    ]
-    settings = [entry for entry in catalog.settings if entry.exists and entry.path not in imported]
     lines = [CATALOG_CHAPTERS_HEAD]
     if catalog.chapters:
         for entry in catalog.chapters:
@@ -204,17 +88,6 @@ def catalog_section(workspace: Workspace) -> str:
                 lines.append(catalog_warning_note(warning))
     else:
         lines.append(CATALOG_NO_CHAPTERS)
-    if characters or settings:
-        lines.extend(["", CATALOG_LEGACY_HEAD])
-    if characters:
-        lines.append(CATALOG_CHARACTERS_HEAD)
-        for entry in characters:
-            roles = "、".join(ROLE_LABELS[role] for role in entry.roles)
-            lines.append(f"- {entry.path}｜{entry.title}" + (f"｜{roles}" if roles else ""))
-    if settings:
-        lines.append(CATALOG_SETTINGS_HEAD)
-        for entry in settings:
-            lines.append(f"- {entry.path}｜{entry.title}")
     text = "\n".join(lines)
     if len(text) <= LIST_PREVIEW_CHARS:
         return text
@@ -225,7 +98,7 @@ def catalog_section(workspace: Workspace) -> str:
             break
         kept.append(line)
         used += len(line) + 1
-    total_entries = len(catalog.chapters) + len(characters) + len(settings)
+    total_entries = len(catalog.chapters)
     kept_entries = sum(1 for line in kept if line.startswith("- ") and line.count("｜") >= 1)
     kept.append(catalog_truncated_note(total_entries, kept_entries))
     return "\n".join(kept)
@@ -322,9 +195,7 @@ def build_assembled_context(
     style: str = "",
     ledger: str = "",
     instructions: str = "",
-    disclosure_store: DisclosureStore | None = None,
     glossary_store: GlossaryStore | None = None,
-    roster_store: CharacterStateStore | None = None,
     timeline_store: TimelineStore | None = None,
     clue_store: ClueStore | None = None,
     as_of_chapter: int | None = None,
@@ -335,14 +206,6 @@ def build_assembled_context(
     """
     cutoff = state_chapter(workspace, selected_path=selected_path, explicit=as_of_chapter)
     task_instructions = instructions.strip() or _default_instructions(profile)
-    if profile == "writer" and not instructions.strip():
-        imported = imported_paths(workspace)
-        legacy_catalog = workspace.catalog()
-        if any(
-            entry.exists and entry.path not in imported
-            for entry in (*legacy_catalog.characters, *legacy_catalog.settings)
-        ):
-            task_instructions = f"{task_instructions}\n\n{LEGACY_FILE_INSTRUCTIONS}"
     parts: list[Partition] = [
         Partition(
             key="instructions",
@@ -432,37 +295,7 @@ def build_assembled_context(
                 budget=IDEAS_BUDGET,
             )
         )
-    if profile == "writer":
-        state_notes = state_section(
-            build_disclosure_state(workspace, disclosure_store, as_of_chapter=cutoff)
-        )
-        if state_notes.strip():
-            parts.append(
-                Partition(
-                    key="state",
-                    title=PARTITION_TITLES["state"],
-                    text=state_notes,
-                    budget=STATE_BUDGET,
-                )
-            )
     if profile in ("writer", "review"):
-        # 检查也需要「谁已经死了、故事时间到哪」，否则时间冲突只能靠通读猜。
-        roster_excluded: list[Exclusion] = []
-        roster_notes = roster_section(
-            build_roster(workspace, roster_store, as_of_chapter=cutoff),
-            budget=body_budget(PARTITION_TITLES["roster"], ROSTER_BUDGET),
-            excluded=roster_excluded,
-        )
-        if roster_notes.strip():
-            parts.append(
-                Partition(
-                    key="roster",
-                    title=PARTITION_TITLES["roster"],
-                    text=roster_notes,
-                    budget=ROSTER_BUDGET,
-                    excluded=tuple(roster_excluded),
-                )
-            )
         timeline_excluded: list[Exclusion] = []
         time_notes = timeline_section(
             build_timeline(workspace, timeline_store, as_of_chapter=cutoff),
@@ -509,18 +342,6 @@ def build_assembled_context(
                     text=names,
                     budget=GLOSSARY_BUDGET,
                     excluded=tuple(glossary_excluded),
-                )
-            )
-    if profile in ("writer", "review"):
-        settings_title = PARTITION_TITLES["settings"]
-        settings = settings_section(workspace, budget=SETTINGS_BUDGET, title=settings_title)
-        if settings.strip():
-            parts.append(
-                Partition(
-                    key="settings",
-                    title=settings_title,
-                    text=settings,
-                    budget=SETTINGS_BUDGET,
                 )
             )
     if history_facts.strip():

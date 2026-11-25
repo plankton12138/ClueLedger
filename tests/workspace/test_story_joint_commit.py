@@ -192,12 +192,12 @@ def test_reopening_workspace_recovers_joint_before_file_access(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from hastings.workspace.state import RecentWorkspaces, conversation_root
+    from hastings.workspace.state import RecentWorkspaces, workspace_state_root
 
     _, workspace, change = setup(tmp_path)
     workspaces = RecentWorkspaces(tmp_path / "app")
     book = workspaces.bind(workspace.root)
-    store = StoryStore(conversation_root(workspaces.root, book.id), workspace)
+    store = StoryStore(workspace_state_root(workspaces.root, book.id), workspace)
     with monkeypatch.context() as patch:
 
         def fail(*args: object, **kwargs: object) -> None:

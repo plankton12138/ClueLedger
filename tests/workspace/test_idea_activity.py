@@ -21,14 +21,14 @@ from hastings.workspace.idea_activity import IdeaActivityIndex
 from hastings.workspace.ideas import IdeaStore, IdeaUseDraft
 from hastings.workspace.materials import ContextRequest, ContextSnapshot, IdeaReference
 from hastings.workspace.service import RunResult, TurnInfo, TurnService
-from hastings.workspace.state import ConversationStore, conversation_root
+from hastings.workspace.state import ConversationStore, workspace_state_root
 
 STATE = "state"
 
 
 def _setup(tmp_path: Path) -> tuple[Workspace, TurnService, ScriptedProvider]:
     workspace = Workspace.create(tmp_path / "雪山旅馆")
-    store = ConversationStore(conversation_root(tmp_path / STATE, "w1"))
+    store = ConversationStore(workspace_state_root(tmp_path / STATE, "w1"))
     provider = ScriptedProvider(
         [_text_turn("展开结果。"), _text_turn("第二次。"), _text_turn("第三次。")]
     )
@@ -36,7 +36,7 @@ def _setup(tmp_path: Path) -> tuple[Workspace, TurnService, ScriptedProvider]:
 
 
 def _index(workspace: Workspace, tmp_path: Path) -> IdeaActivityIndex:
-    return IdeaActivityIndex(workspace, conversation_root(tmp_path / STATE, "w1"))
+    return IdeaActivityIndex(workspace, workspace_state_root(tmp_path / STATE, "w1"))
 
 
 def test_references_come_from_accepted_events(tmp_path: Path) -> None:
@@ -177,7 +177,7 @@ def test_reverted_commit_stops_counting_as_a_current_write(tmp_path: Path) -> No
     assert next(item for item in index.page(str(idea["idea_id"]))["items"])["validity"] == "current"
 
     # 撤销那次提交：正文被还原，这条写入不能继续显示为有效。
-    with ActivityStore(conversation_root(tmp_path / STATE, "w1")).operation(
+    with ActivityStore(workspace_state_root(tmp_path / STATE, "w1")).operation(
         "撤销版本", target_commit="c-written"
     ):
         pass
@@ -205,7 +205,7 @@ def test_missing_conversation_keeps_the_record_but_marks_it_unavailable(tmp_path
     assert first["conversation_available"] is True
 
     # 会话日志被删掉：记录留着，界面要能说明这次讨论已经打不开。
-    root = conversation_root(tmp_path / STATE, "w1")
+    root = workspace_state_root(tmp_path / STATE, "w1")
     (root / "conversations.json").unlink()
     for path in root.glob("*.jsonl"):
         path.unlink()
@@ -230,7 +230,7 @@ def test_conversation_title_is_read_when_the_page_is_built(tmp_path: Path) -> No
     conversation_id = asyncio.run(scenario())
     index = _index(workspace, tmp_path)
     index.page(str(idea["idea_id"]))
-    ConversationStore(conversation_root(tmp_path / STATE, "w1")).rename(conversation_id, "灯塔那条")
+    ConversationStore(workspace_state_root(tmp_path / STATE, "w1")).rename(conversation_id, "灯塔那条")
     assert index.page(str(idea["idea_id"]))["items"][0]["conversation_title"] == "灯塔那条"
 
 
@@ -352,7 +352,7 @@ def test_failed_application_is_deferred_and_repaired_on_the_next_read(
     assert IdeaStore(workspace).get(str(idea["idea_id"]))["uses"] == []
     # 正文没有因此重跑，只留下一条待补记录。
     document = json.loads(
-        (conversation_root(tmp_path / STATE, "w1") / "idea-activity.json").read_text(
+        (workspace_state_root(tmp_path / STATE, "w1") / "idea-activity.json").read_text(
             encoding="utf-8"
         )
     )

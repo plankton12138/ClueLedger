@@ -100,9 +100,6 @@ export function parseHash(hash: string): AppPage | null {
     if (entryRaw) page.ideaId = entryRaw;
     return page;
   }
-  // 已移除的总览与故事资料链接返回当前作品写作页：不保留兼容页。
-  if (parts[2] === "overview" && parts.length === 3) return { kind: "writing", workspaceId };
-  if (parts[2] === "materials") return { kind: "writing", workspaceId };
   return null;
 }
 

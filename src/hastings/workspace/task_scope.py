@@ -19,7 +19,6 @@ from typing import Literal
 
 from hastings.workspace.errors import WorkspaceError
 from hastings.workspace.files import is_managed_path
-from hastings.workspace.legacy_files import require_legacy_file_authorization
 
 __all__ = [
     "ModuleAction",
@@ -280,7 +279,6 @@ class ScopeController:
         draft: ScopeDraft,
         *,
         author_texts: Sequence[tuple[int, str]],
-        module_content_available: bool = False,
     ) -> TaskScope:
         """登记本轮范围；重复登记生成新版本，不修改旧版本记录。
 
@@ -291,13 +289,6 @@ class ScopeController:
         _validate_draft(draft, author_texts)
         if self._current is not None:
             _validate_reregistration(self._current, draft)
-        if module_content_available:
-            require_legacy_file_authorization(
-                draft.grants,
-                author_texts=author_texts,
-                carried_from_seq=draft.carried_from_seq,
-                where="task_scope.set",
-            )
         scope = TaskScope(
             version=(self._current.version + 1) if self._current is not None else 1,
             draft=draft,
@@ -320,7 +311,6 @@ class ScopeController:
         evidence_path: str,
         evidence: str,
         author_texts: Sequence[tuple[int, str]],
-        module_content_available: bool = False,
     ) -> TaskScope:
         """在可发现范围内追加具体路径；保留原禁止项与操作类别限制。
 
@@ -408,13 +398,6 @@ class ScopeController:
             note=evidence.strip()[:200],
         )
         _validate_draft(draft, author_texts)
-        if module_content_available:
-            require_legacy_file_authorization(
-                draft.grants,
-                author_texts=author_texts,
-                carried_from_seq=draft.carried_from_seq,
-                where="task_scope.extend",
-            )
         scope = TaskScope(
             version=current.version + 1,
             draft=draft,
@@ -428,13 +411,7 @@ class ScopeController:
         self._current = scope
         return scope
 
-    def require(
-        self,
-        operation: Mutation,
-        *,
-        author_texts: Sequence[tuple[int, str]] = (),
-        module_content_available: bool = False,
-    ) -> None:
+    def require(self, operation: Mutation) -> None:
         """写工具的统一入口：没有范围、只读、越界都给出可修正的具体错误。"""
         current = self._current
         if current is None:
@@ -461,13 +438,6 @@ class ScopeController:
             and current.scope.permits(Mutation("create", operation.path))
         )
         if current.scope.permits(operation) or created_chapter_update:
-            if module_content_available:
-                require_legacy_file_authorization(
-                    (operation,),
-                    author_texts=author_texts,
-                    carried_from_seq=current.draft.carried_from_seq,
-                    where=f"task_scope:{operation.path}",
-                )
             return
         touched = [operation.path]
         if operation.target is not None:
@@ -793,8 +763,7 @@ def _validate_path(path: str, *, where: str) -> None:
             where=where,
             why=f"范围只能登记作品内的确切文件路径：{path}",
             fix=(
-                "文件填写 正文/xxx.md、设定集/角色小传/姓名.md、设定集/线索.md 或 "
-                "设定集/真相.md；必读模块请在 required_module_references 中填写"
+                "文件填写正文或结构文档路径；必读模块请在 required_module_references 中填写"
                 "模块 ID、版本与条目 ID"
             ),
             details={"path": path},

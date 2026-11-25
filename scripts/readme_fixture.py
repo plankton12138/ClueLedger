@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 from hastings.workspace.files import Workspace
-from hastings.workspace.state import ConversationStore, conversation_root
+from hastings.workspace.state import ConversationStore, workspace_state_root
 
 book, state, wid = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
 workspace = Workspace.open(book)
@@ -49,7 +49,7 @@ chapters = [
 ]
 for name, body in chapters:
     workspace.write(f"正文/{name}", body, expected_digest=None)
-store = ConversationStore(conversation_root(state, wid))
+store = ConversationStore(workspace_state_root(state, wid))
 info = store.create_with_first_turn(
     text="先讨论开篇：保留雪夜封路的氛围，让信封和停住的钟各留下一个疑问，暂时不改正文。",
     request_key="readme-example",

@@ -14,21 +14,12 @@ from hastings.workspace.assembly import Exclusion, Partition, assemble
 from hastings.workspace.context import build_assembled_context
 from hastings.workspace.errors import WorkspaceError
 from hastings.workspace.files import Workspace
-from hastings.workspace.state import conversation_root, workspace_state_root
+from hastings.workspace.state import workspace_state_root
 
 
 def _workspace(tmp_path: Path) -> Workspace:
     workspace = Workspace.create(tmp_path / "雪山旅馆")
     workspace.write("正文/0001 雨夜.md", "第一章 雨夜\n\n雪压住了山路。", expected_digest=None)
-    for path, text in (
-        ("设定集/线索.md", "门锁没有被撬。"),
-        ("设定集/真相.md", "凶手从内侧打开了门。"),
-    ):
-        try:
-            expected = workspace.read(path).digest
-        except WorkspaceError:
-            expected = None
-        workspace.write(path, text, expected_digest=expected)
     return workspace
 
 
@@ -101,51 +92,31 @@ def test_writer_prompt_keeps_partition_headers_and_order(tmp_path: Path) -> None
         "instructions",
         "catalog",
         "materials",
-        "settings",
     ]
     assert assembled.text.startswith("## ")
-    assert "## 设定集内容" in assembled.text
 
 
 def test_summary_reports_profile_and_usage(tmp_path: Path) -> None:
     assembled = build_assembled_context(_workspace(tmp_path), profile="review")
     summary = assembled.summary()
     assert summary["profile"] == "review"
-    assert {item["key"] for item in summary["parts"]} >= {"instructions", "catalog", "settings"}
+    assert {item["key"] for item in summary["parts"]} >= {"instructions", "catalog"}
     assert summary["budget"]["used"] > 0  # type: ignore[index]
     assert summary["skipped"] == []
 
 
-def test_glossary_partition_lists_declared_names(tmp_path: Path) -> None:
-    workspace = _workspace(tmp_path)
-    workspace.write(
-        "设定集/角色小传/林静.md",
-        "---\nroles: [suspect]\naliases: [林医生]\n---\n\n# 林静\n",
-        expected_digest=None,
-    )
-    assembled = build_assembled_context(workspace, profile="writer")
-    keys = [part.key for part in assembled.parts]
-    assert "glossary" in keys
-    assert "林静（林医生）" in assembled.text
 
 
 def test_workspace_state_root_keeps_previous_path(tmp_path: Path) -> None:
     assert workspace_state_root(tmp_path, "w1") == tmp_path / "workspaces" / "w1"
-    assert conversation_root(tmp_path, "w1") == workspace_state_root(tmp_path, "w1")
 
 
-def test_roster_and_timeline_partitions_reach_writer_and_review(tmp_path: Path) -> None:
+def test_timeline_partition_reaches_writer_and_review(tmp_path: Path) -> None:
     """状态分区进写作与检查两种用途。"""
-    from hastings.workspace.character_states import CharacterStateStore, StateSnapshot
-    from hastings.workspace.disclosure import ObservedEvidence
+    from hastings.workspace.evidence import ObservedEvidence
     from hastings.workspace.timeline import TimelineEntry, TimelineStore
 
     workspace = _workspace(tmp_path)
-    workspace.write(
-        "设定集/角色小传/林静.md",
-        "---\nroles: [suspect]\n---\n\n# 林静\n",
-        expected_digest=None,
-    )
     chapter = workspace.read("正文/0001 雨夜.md")
     quote = "雪压住了山路。"
     start = chapter.text.index(quote)
@@ -156,20 +127,6 @@ def test_roster_and_timeline_partitions_reach_writer_and_review(tmp_path: Path) 
         end=start + len(quote),
         quote=quote,
     )
-    person = workspace.read("设定集/角色小传/林静.md")
-    CharacterStateStore(tmp_path / "state").replace(
-        (
-            StateSnapshot(
-                entity_path=person.path,
-                entity_digest=person.digest,
-                chapter=1,
-                location="大堂",
-                alive=False,
-                stance="",
-                evidence=evidence,
-            ),
-        )
-    )
     TimelineStore(tmp_path / "state").replace(
         (
             TimelineEntry(
@@ -178,7 +135,6 @@ def test_roster_and_timeline_partitions_reach_writer_and_review(tmp_path: Path) 
         )
     )
     stores = {
-        "roster_store": CharacterStateStore(tmp_path / "state"),
         "timeline_store": TimelineStore(tmp_path / "state"),
     }
 
@@ -187,16 +143,14 @@ def test_roster_and_timeline_partitions_reach_writer_and_review(tmp_path: Path) 
 
     for assembled in (writer, review):
         keys = [part.key for part in assembled.parts]
-        assert "roster" in keys
         assert "timeline" in keys
-        assert "已死亡" in assembled.text
         assert "十月二十日深夜" in assembled.text
 
 
 def test_overdue_clue_reaches_the_writer_context(tmp_path: Path) -> None:
     """超期未回收的线索必须出现在写作上下文里，已回收的不占预算。"""
     from hastings.workspace.clues import ClueEntry, ClueStore
-    from hastings.workspace.disclosure import ObservedEvidence
+    from hastings.workspace.evidence import ObservedEvidence
 
     workspace = _workspace(tmp_path)
     workspace.write("正文/0002 来信.md", "第二章 来信\n\n雪压住了山路。", expected_digest=None)

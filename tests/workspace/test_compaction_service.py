@@ -20,7 +20,7 @@ from hastings.workspace.compaction import active_compaction
 from hastings.workspace.conversation_context import replay_public_messages
 from hastings.workspace.errors import WorkspaceError
 from hastings.workspace.service import TurnService
-from hastings.workspace.state import ConversationStore, conversation_root
+from hastings.workspace.state import ConversationStore, workspace_state_root
 from tau_agent.messages import AssistantMessage, TextContent, message_text
 from tau_agent.provider_events import AssistantDoneEvent, AssistantStartEvent
 
@@ -84,7 +84,7 @@ def _snapshot(provider: Any) -> ModelSnapshot:
 
 
 def _store(tmp_path: Path) -> ConversationStore:
-    return ConversationStore(conversation_root(tmp_path / "state", "w1"))
+    return ConversationStore(workspace_state_root(tmp_path / "state", "w1"))
 
 
 def _seed(

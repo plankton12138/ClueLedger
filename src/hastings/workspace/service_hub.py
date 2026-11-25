@@ -19,7 +19,7 @@ from hastings.workspace.compaction_ops import CompactionRunner
 from hastings.workspace.operations import OperationStore
 from hastings.workspace.run_registry import RunRegistry
 from hastings.workspace.service import ProviderFactory, TurnService
-from hastings.workspace.state import ConversationStore, RecentWorkspaces, conversation_root
+from hastings.workspace.state import ConversationStore, RecentWorkspaces, workspace_state_root
 
 __all__ = ["WorkspaceServices"]
 
@@ -64,7 +64,7 @@ class WorkspaceServices:
         with self.lock:
             store = self._activity.get(workspace_id)
             if store is None:
-                store = ActivityStore(conversation_root(self.workspaces.root, workspace_id))
+                store = ActivityStore(workspace_state_root(self.workspaces.root, workspace_id))
                 store.recover()
                 self._activity[workspace_id] = store
             return store
@@ -78,7 +78,7 @@ class WorkspaceServices:
                 self.runners[workspace_id] = self._runner_for(cached)
             return cached
         workspace = self.workspaces.workspace(workspace_id)
-        store = ConversationStore(conversation_root(self.workspaces.root, workspace_id))
+        store = ConversationStore(workspace_state_root(self.workspaces.root, workspace_id))
         service = TurnService(
             workspace,
             store,

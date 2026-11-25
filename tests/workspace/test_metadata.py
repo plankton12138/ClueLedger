@@ -16,11 +16,9 @@ import pytest
 from hastings.workspace.errors import WorkspaceError
 from hastings.workspace.files import Workspace
 from hastings.workspace.metadata import (
-    ROLE_LABELS,
     chinese_number,
     parse_chapter,
     parse_chapters,
-    parse_character,
 )
 
 # -- 中文编号 ---------------------------------------------------------------
@@ -159,139 +157,15 @@ def test_special_chapters_use_explicit_names(path: str, expected: str) -> None:
 # -- 人物标签 ---------------------------------------------------------------
 
 
-def test_roles_are_read_from_front_matter_and_hidden_from_reading() -> None:
-    text = "---\nroles: [suspect, culprit]\n---\n# 许衡\n\n身份、往事与关系。\n"
-
-    meta = parse_character("设定集/角色小传/许衡.md", text)
-
-    assert meta.roles == ("suspect", "culprit")
-    assert meta.title == "许衡"
-    assert meta.display_text.startswith("# 许衡")
-    assert "roles" not in meta.display_text
-    assert meta.warnings == ()
-    assert ROLE_LABELS["culprit"] == "凶手"
-
-
-def test_character_without_metadata_is_a_plain_file() -> None:
-    text = "# 林远\n\n侦探。\n"
-
-    meta = parse_character("设定集/角色小传/林远.md", text)
-
-    assert meta.roles == ()
-    assert meta.display_text == text
-    assert meta.warnings == ()
-
-
-def test_unknown_role_is_reported_not_guessed() -> None:
-    text = "---\nroles: [suspect, wizard]\n---\n# 许衡\n"
-
-    meta = parse_character("设定集/角色小传/许衡.md", text)
-
-    assert meta.roles == ("suspect",)
-    assert any("wizard" in item for item in meta.warnings)
-
-
-def test_duplicate_keys_are_reported_and_first_value_kept() -> None:
-    text = "---\nroles: [suspect]\nroles: [culprit]\n---\n# 许衡\n"
-
-    meta = parse_character("设定集/角色小传/许衡.md", text)
-
-    assert meta.roles == ("suspect",)
-    assert any("重复" in item for item in meta.warnings)
-
-
-def test_unterminated_metadata_stays_readable() -> None:
-    text = "---\nroles: [suspect]\n# 许衡\n\n正文。\n"
-
-    meta = parse_character("设定集/角色小传/许衡.md", text)
-
-    assert meta.roles == ()
-    assert meta.display_text == text
-    assert any("元信息" in item for item in meta.warnings)
-
-
-def test_block_list_roles_are_supported() -> None:
-    text = "---\nroles:\n  - detective\n  - assistant\n---\n# 林远\n"
-
-    assert parse_character("设定集/角色小传/林远.md", text).roles == ("detective", "assistant")
-
-
-def test_single_role_string_is_supported() -> None:
-    text = "---\nroles: victim\n---\n# 陈默\n"
-
-    assert parse_character("设定集/角色小传/陈默.md", text).roles == ("victim",)
-
-
-def test_repeated_role_is_removed_once() -> None:
-    text = "---\nroles: [suspect, suspect, culprit]\n---\n# 许衡\n"
-
-    assert parse_character("设定集/角色小传/许衡.md", text).roles == ("suspect", "culprit")
-
-
-def test_overlong_metadata_is_not_parsed() -> None:
-    text = "---\n" + "note: " + "x" * 4000 + "\n---\n# 许衡\n"
-
-    meta = parse_character("设定集/角色小传/许衡.md", text)
-
-    assert meta.roles == ()
-    assert any("元信息" in item for item in meta.warnings)
-    assert meta.display_text.startswith("---")
-
-
-def test_invalid_roles_are_rejected_before_writing(tmp_path: Path) -> None:
-    workspace = Workspace.create(tmp_path / "雪山旅馆")
-
-    with pytest.raises(WorkspaceError) as excinfo:
-        workspace.write(
-            "设定集/角色小传/许衡.md",
-            "---\nroles: [wizard]\n---\n# 许衡\n",
-            expected_digest=None,
-        )
-
-    assert excinfo.value.code == "CHARACTER_METADATA_INVALID"
-    assert excinfo.value.details["problems"]
-    # 拒绝要发生在落盘之前：不能留下一个只能靠猜身份的文件。
-    assert not (workspace.root / "设定集/角色小传/许衡.md").exists()
-
-
-def test_externally_broken_metadata_stays_readable(tmp_path: Path) -> None:
-    workspace = Workspace.create(tmp_path / "雪山旅馆")
-    target = workspace.root / "设定集/角色小传/许衡.md"
-    target.parent.mkdir(parents=True)
-    target.write_text("---\nroles: [wizard]\n---\n# 许衡\n\n正文。\n", encoding="utf-8")
-
-    entry = workspace.catalog().characters[0]
-
-    assert entry.roles == ()
-    assert entry.metadata_warnings
-    assert workspace.read(entry.path).display_text.startswith("# 许衡")
-
-
-# -- 目录与读取共用同一份结果 ------------------------------------------------
 
 
 def test_catalog_and_read_share_display_fields(tmp_path: Path) -> None:
     workspace = Workspace.create(tmp_path / "雪山旅馆")
     workspace.write("正文/0001 暴雪来客.md", "# 雪山旅馆\n\n正文。\n", expected_digest=None)
-    workspace.write(
-        "设定集/角色小传/许衡.md",
-        "---\nroles: [suspect, culprit]\n---\n# 许衡\n",
-        expected_digest=None,
-    )
-
     catalog = workspace.catalog()
     chapter = catalog.chapters[0]
-    character = catalog.characters[0]
 
     assert chapter.display_title == "第一章 暴雪来客"
     assert chapter.chapter_number == 1
     assert any("作品名" in item for item in chapter.metadata_warnings)
-    assert chapter.roles == ()
-    assert character.roles == ("suspect", "culprit")
-    assert character.display_title == "许衡"
-
-    # 读取保留完整原文（含元信息），稿纸用分离后的正文；两者来自同一次解析。
-    view = workspace.read(character.path)
-    assert view.text.startswith("---")
-    assert view.display_text.startswith("# 许衡")
-    assert workspace.describe(character.path) == character
+    assert workspace.describe(chapter.path) == chapter

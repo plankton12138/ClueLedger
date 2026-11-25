@@ -22,65 +22,22 @@ from hastings.workspace.errors import WorkspaceError
 from hastings.workspace.files import Workspace
 
 _CHAPTER = "正文/0001 雨夜.md"
-_CLUES = "设定集/线索.md"
-_TRUTH = "设定集/真相.md"
 
 
-def _workspace(tmp_path: Path, *, clues: str, truth: str) -> Workspace:
+def _workspace(tmp_path: Path) -> Workspace:
     workspace = Workspace.create(tmp_path / "雪山旅馆")
     workspace.write(_CHAPTER, "第一章 雨夜\n\n雪压住了山路。", expected_digest=None)
-    for path, text in ((_CLUES, clues), (_TRUTH, truth)):
-        try:
-            expected = workspace.read(path).digest
-        except WorkspaceError:
-            expected = None
-        workspace.write(path, text, expected_digest=expected)
     return workspace
 
 
-def _settings_part(tmp_path: Path, size: int) -> tuple[assembly.AssembledContext, Partition]:
-    workspace = _workspace(tmp_path, clues="线" * size, truth="真" * size)
-    assembled = build_assembled_context(workspace)
-    part = next(item for item in assembled.parts if item.key == "settings")
-    return assembled, part
 
 
-def test_settings_partition_is_rendered_within_its_budget(tmp_path: Path) -> None:
-    assembled, part = _settings_part(tmp_path, 2_900)
-    assert len(part.render()) <= assembly.SETTINGS_BUDGET
-    assert assembled.used == sum(len(item.render()) for item in assembled.parts)
-    assert "已截断" not in part.text
 
 
-@pytest.mark.parametrize("size", [10, 2_990, 3_000, 3_500, 20_000])
-def test_settings_partition_never_disappears(tmp_path: Path, size: int) -> None:
-    """长设定只截短，不整块跳过：标题与实际装入的部分必须留在上下文里。"""
-    assembled, part = _settings_part(tmp_path, size)
-
-    assert "settings" not in [skip.key for skip in assembled.skipped]
-    assert "## 设定集内容" in assembled.text
-    assert len(part.render()) <= assembly.SETTINGS_BUDGET
-    for path in (_CLUES, _TRUTH):
-        assert path in part.text
 
 
-@pytest.mark.parametrize("size", [3_000, 3_500, 20_000])
-def test_truncation_notice_is_counted_in_the_budget(tmp_path: Path, size: int) -> None:
-    """截断提示本身也占预算：算进去以后仍然不超，且告诉模型怎么继续读。"""
-    _, part = _settings_part(tmp_path, size)
-
-    assert "已截断" in part.text
-    assert "read_file" in part.text
-    assert len(part.render()) <= assembly.SETTINGS_BUDGET
-    # 正文被真正截短，而不是把超长原文整段塞进去。
-    assert part.text.count("线") < size
 
 
-def test_short_settings_are_included_whole(tmp_path: Path) -> None:
-    _, part = _settings_part(tmp_path, 10)
-    assert "已截断" not in part.text
-    assert "线" * 10 in part.text
-    assert "真" * 10 in part.text
 
 
 def test_partition_budget_counts_the_rendered_title() -> None:
@@ -99,12 +56,12 @@ def test_partition_budget_counts_the_rendered_title() -> None:
 
 
 def test_summary_reports_rendered_sizes(tmp_path: Path) -> None:
-    assembled, _ = _settings_part(tmp_path, 3_500)
+    assembled = build_assembled_context(_workspace(tmp_path))
     summary = assembled.summary()
 
     parts = {item["key"]: item["chars"] for item in summary["parts"]}  # type: ignore[index]
-    assert parts["settings"] == len(
-        next(part for part in assembled.parts if part.key == "settings").render()
+    assert parts["catalog"] == len(
+        next(part for part in assembled.parts if part.key == "catalog").render()
     )
     assert summary["budget"] == {
         "limit": assembly.PROFILE_BUDGETS["writer"],
@@ -129,20 +86,17 @@ def test_writer_limit_is_a_partition_character_budget() -> None:
         + assembly.STORY_BUDGET
         + assembly.IDEAS_BUDGET
         + assembly.INDEX_BUDGET
-        + assembly.STATE_BUDGET
         + assembly.GLOSSARY_BUDGET
-        + assembly.ROSTER_BUDGET
         + assembly.TIMELINE_BUDGET
         + assembly.CLUES_BUDGET
         + assembly.LEDGER_INJECT_BUDGET
-        + assembly.SETTINGS_BUDGET
         + assembly.HISTORY_BUDGET
     )
-    assert writer == 83_300
+    assert writer == 75_100
 
 
 def test_modules_partition_is_optional_and_reports_why_it_was_skipped(tmp_path: Path) -> None:
-    workspace = _workspace(tmp_path, clues="", truth="")
+    workspace = _workspace(tmp_path)
     assembled = build_assembled_context(workspace, modules="模块" * (assembly.MODULES_BUDGET + 1))
 
     assert "modules" not in {item.key for item in assembled.parts}

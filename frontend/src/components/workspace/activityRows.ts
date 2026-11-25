@@ -189,33 +189,6 @@ function groupRows(rows: ActivityRow[]): ActivityRow[] {
   });
 }
 
-/**
- * 旧索引兜底：动作说法是后加的字段，旧版本服务写出的行只有类别、状态与摘要。
- * 缺字段时按摘要补出可读的一行，并在面板上提示重建索引，不把空白行丢给作者。
- */
-const LEGACY_ACTION: Record<string, string> = {
-  task: "conversation", model: "model", tool: "tool", context: "context",
-  file: "file", state: "state", version: "version", operation: "operation",
-};
-
-export function hasLegacyEvents(events: ActivityEvent[]): boolean {
-  return events.some(event => !event.action);
-}
-
-function display(event: ActivityEvent): ActivityEvent {
-  if (event.action && event.title) return event;
-  const [head = "", ...rest] = String(event.summary ?? "").split(" · ");
-  return {
-    ...event,
-    action: event.action || LEGACY_ACTION[event.category] || "other",
-    phase: event.phase || event.status || "completed",
-    title: event.title || head || event.type,
-    subject: event.subject || rest.join(" · "),
-    note: event.note ?? "",
-    pair_key: event.pair_key || event.event_id,
-  };
-}
-
 export function buildActivity(events: ActivityEvent[]): ActivityBand[] {
   const bands = new Map<string, ActivityBand>();
   const rows = new Map<string, Map<string, ActivityRow>>();
@@ -224,7 +197,7 @@ export function buildActivity(events: ActivityEvent[]): ActivityBand[] {
 
   for (const raw of events) {
     if (SKIP.has(raw.type)) continue;
-    const event = display(raw);
+    const event = raw;
     const key = bandKey(event);
     let band = bands.get(key);
     if (!band) {

@@ -54,7 +54,7 @@ class BoundaryProvider:
                                 ToolCall(
                                     id="read1",
                                     name="read_file",
-                                    arguments={"path": "设定集/线索.md"},
+                                    arguments={"path": "正文/0003 脚印.md"},
                                 )
                             ],
                             stop_reason="toolUse",
@@ -118,7 +118,7 @@ def test_cancel_queued_operation_does_not_stop_writing(tmp_path: Path):
         await asyncio.wait_for(provider.writing_started.wait(), 3)
         operation = await runner.submit(cid, "manual")
         assert operation.state == "queued"
-        await runner.stop(cid, operation.operation_id)
+        await runner.pause_operation(operation.operation_id, "pause")
         provider.resume.set()
         await service.wait(info.turn_id)
         assert operation.state == "stopped"
@@ -139,7 +139,7 @@ def test_cancel_before_background_task_starts_closes_owned_model(tmp_path: Path)
         provider = ClosableProvider()
         _, _, cid, runner = setup(tmp_path, provider)
         operation = await runner.submit(cid, "cancel-immediately")
-        await runner.stop(cid, operation.operation_id)
+        await runner.pause_operation(operation.operation_id, "pause")
         assert operation.state == "stopped"
         assert provider.closed == 1
         assert not provider.requests
@@ -176,7 +176,7 @@ def test_stop_running_manual_summary_preserves_writing(tmp_path: Path):
         operation = await runner.submit(cid, "manual")
         provider.resume.set()
         await asyncio.wait_for(provider.summary_started.wait(), 3)
-        await runner.stop(cid, operation.operation_id)
+        await runner.pause_operation(operation.operation_id, "pause")
         await asyncio.wait_for(service.wait(info.turn_id), 3)
         assert operation.state == "stopped"
         assert active_compaction(list(store.events(cid))) is None
@@ -270,7 +270,7 @@ def test_stop_writing_also_cancels_its_running_summary(tmp_path: Path):
         service.compaction_threshold = 0.05
         info = await service.accept("只讨论", "new", conversation_id=cid)
         await asyncio.wait_for(provider.summary_started.wait(), 3)
-        await service.stop(info.turn_id)
+        await service.pause_operation(info.operation_id, "pause")
         await asyncio.wait_for(service.wait(info.turn_id), 3)
         assert list(store.events(cid))[-1]["status"] == "stopped"
         assert active_compaction(list(store.events(cid))) is None

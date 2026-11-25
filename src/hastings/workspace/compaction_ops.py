@@ -303,11 +303,6 @@ class CompactionRunner:
             self._tasks[stored.id] = asyncio.create_task(self._run(operation))
             return operation
 
-    async def stop(self, conversation_id: str, operation_id: str) -> CompactionOperation:
-        """旧停止路由的薄别名：走同一条暂停语义。"""
-        self.get(conversation_id, operation_id)
-        return await self.pause_operation(operation_id, f"legacy-stop:{operation_id}")
-
     # -- 控制 ---------------------------------------------------------------
 
     def _require_control(
@@ -599,7 +594,7 @@ class CompactionRunner:
             if operation.turn_id != turn_id or operation.state != "queued":
                 continue
             if stopped:
-                await self.stop(operation.conversation_id, operation.operation_id)
+                await self.pause_operation(operation.operation_id, f"turn-stopped:{turn_id}")
             else:
                 # 原轮没有后续推理边界时，在关闭其冻结模型之前完成排队操作。
                 async with self.service._lock:

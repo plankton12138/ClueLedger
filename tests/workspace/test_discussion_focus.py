@@ -27,7 +27,7 @@ from hastings.workspace.materials import (
     freeze_context,
     verify_context,
 )
-from hastings.workspace.state import RecentWorkspaces, conversation_root
+from hastings.workspace.state import RecentWorkspaces, workspace_state_root
 from hastings.workspace.story_models import StoryChangeSet
 from hastings.workspace.story_store import MAIN_VARIANT_ID, StoryStore
 
@@ -68,7 +68,7 @@ def write_chapter(tmp_path: Path, text: str) -> tuple[str, str]:
 
 
 def seed(tmp_path: Path, workspace_id: str) -> tuple[Path, Workspace, str, str]:
-    root = conversation_root(tmp_path / "state", workspace_id)
+    root = workspace_state_root(tmp_path / "state", workspace_id)
     workspace = Workspace(tmp_path / "book")
     ledger = ClueLedgerStore(root)
 
@@ -169,7 +169,7 @@ def test_clue_focus_adds_an_implicit_reference(tmp_path: Path) -> None:
 def test_clue_focus_works_without_a_story_document(tmp_path: Path) -> None:
     workspace_id = "w_focus_clue_only"
     path, _ = write_chapter(tmp_path, "# 第一章\n\n钟停在23:00。\n")
-    root = conversation_root(tmp_path / "state", workspace_id)
+    root = workspace_state_root(tmp_path / "state", workspace_id)
     ledger = ClueLedgerStore(root)
 
     def apply(store: Any) -> dict[str, str]:

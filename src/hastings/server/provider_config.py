@@ -30,7 +30,6 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Any, Literal
-from urllib.parse import urlsplit
 from weakref import WeakKeyDictionary
 
 import yaml
@@ -41,7 +40,6 @@ from pydantic import (
     SecretStr,
     ValidationError,
     field_validator,
-    model_validator,
 )
 
 from hastings.server.model_credential import (
@@ -53,7 +51,6 @@ from hastings.server.model_credential import (
 from hastings.server.model_limits import (
     DEFAULT_PROJECT_INPUT_TOKENS,
     ModelCapacity,
-    ModelLimitOverride,
     ModelLimits,
     resolve_model_limits,
 )
@@ -88,11 +85,7 @@ class ProviderProfile(BaseModel):
     # 实际密钥经 CredentialStore 读取（见 ProviderBook 物化）。
     credential_ref: str = ""
     default_model: str = ""
-    #: 作者勾选为日常可用的模型；旧档案没有该字段时由 default_model 推导（见 models_for）。
     models: list[str] = Field(default_factory=list)
-    #: 按精确模型名保存的容量。未配置的模型按未知处理，不按名称前缀推断。
-    #: 旧配置没有该字段时为空，读取不受影响。
-    model_limits: dict[str, ModelLimitOverride] = Field(default_factory=dict)
     #: 服务商在模型列表里返回的有效容量；这是供应商事实，不是作者的设置。
     #: 解析时排在手工容量之后、内置目录之前。旧配置没有该字段时为空。
     model_metadata: dict[str, ModelCapacity] = Field(default_factory=dict)
@@ -101,7 +94,7 @@ class ProviderProfile(BaseModel):
     #: 供应商预设 ID；未知值按自定义服务展示，不阻止读取。
     catalog_id: str = ""
     api: ProviderApi = "openai-completions"
-    #: 认证方式：API Key 或订阅账号登录。旧配置不写该字段时按 API Key 读。
+    #: 认证方式：API Key 或订阅账号登录。默认使用 API Key。
     auth_method: AuthMethod = "api_key"
     #: 订阅来源标识（如 ``chatgpt``）；只有 ``auth_method == "subscription"`` 时有意义。
     auth_provider: str = ""
@@ -145,13 +138,8 @@ class ProviderProfile(BaseModel):
         return self.display_name or self.name
 
     def models_for(self) -> list[str]:
-        """可选模型视图；旧档案只有 default_model 时把它当作唯一可选模型。
-
-        不在启动时批量改写磁盘：读的时候兼容，写的时候才落新字段。
-        """
-        if self.models:
-            return list(self.models)
-        return [self.default_model] if self.default_model else []
+        """返回作者启用的模型列表。"""
+        return list(self.models)
 
 
 class ContextPolicy(BaseModel):
@@ -192,16 +180,6 @@ class ServerConfig(BaseModel):
     #: 项目输入预算；旧配置没有该字段时取默认值，不影响读取。
     context_policy: ContextPolicy = Field(default_factory=ContextPolicy)
 
-    @model_validator(mode="before")
-    @classmethod
-    def _infer_selection_mode(cls, value: object) -> object:
-        """旧配置没有 selection_mode：有 active_provider 即 explicit，否则 auto。"""
-        if isinstance(value, dict) and "selection_mode" not in value:
-            raw = dict(value)
-            raw["selection_mode"] = "explicit" if raw.get("active_provider") else "auto"
-            return raw
-        return value
-
 
 @dataclass(frozen=True, slots=True)
 class ModelSelection:
@@ -238,31 +216,6 @@ def config_revision(path: Path = DEFAULT_CONFIG_PATH) -> str:
     return hashlib.sha256(raw).hexdigest()[:16]
 
 
-def _reject_env_reference(raw: dict[str, Any], path: Path) -> None:
-    """旧版 ``api_key_env``：环境变量引用已从产品里移除，给出可操作的迁移提示。
-
-    不静默忽略：字段存在说明作者的配置仍指望进程环境提供 key；若悄悄丢掉，
-    结果只是「档案突然不可用」，比一句直白的迁移说明难查得多。
-    """
-    providers = raw.get("providers")
-    if not isinstance(providers, list):
-        return
-    offenders = [
-        str(entry.get("name") or index)
-        for index, entry in enumerate(providers)
-        if isinstance(entry, dict) and "api_key_env" in entry
-    ]
-    if not offenders:
-        return
-    raise ProviderConfigError(
-        f"config.yaml 已不再支持环境变量引用：连接 {offenders} 使用了 api_key_env（{path}）。"
-        "模型来源只从本文件读取，应用不再读进程环境里的 key；"
-        "保留该字段会让连接看起来配好了、实际没有 key。"
-        "建议：删掉 api_key_env，把 key 直接写进同一连接的 api_key"
-        "（首次启动后会转入系统凭据存储，磁盘上只留 credential_ref）。"
-    )
-
-
 def load_server_config(path: Path = DEFAULT_CONFIG_PATH) -> ServerConfig:
     """加载服务级配置；缺文件/空文件/空列表 → 空连接目录，结构性损坏 → 报错并说明改法。"""
     if not path.exists():
@@ -278,7 +231,6 @@ def load_server_config(path: Path = DEFAULT_CONFIG_PATH) -> ServerConfig:
             "文件结构不对，无法解析出任何模型端点。"
             "建议：参照 config.example.yaml 修复文件结构。"
         )
-    _reject_env_reference(raw, path)
     try:
         config = ServerConfig.model_validate(raw)
     except ValidationError as exc:
@@ -334,46 +286,6 @@ def _materialize_credentials(config: ServerConfig, store: Any) -> ServerConfig:
     return config.model_copy(update={"providers": providers})
 
 
-def migrate_plaintext_credentials(
-    config: ServerConfig, store: Any, path: Path
-) -> dict[str, list[str]]:
-    """旧明文连接升级（V03-1.3）：写入并验证 → 元数据切换 → 清理旧 Key 字段。
-
-    每个含直填 Key 的连接独立迁移；任一步失败该连接保持旧连接可恢复
-    （明文不动、磁盘不写），失败原因进报告由调用方明确提示。
-    只在磁盘上仍有明文 Key 时执行；重复运行幂等（已迁移连接跳过）。
-    """
-    migrated: list[str] = []
-    failed: list[str] = []
-    updated: list[Any] = []
-    changed = False
-    for profile in config.providers:
-        key = profile.api_key.get_secret_value()
-        if not key or profile.credential_ref:
-            updated.append(profile)
-            continue
-        ref = f"hastings:provider:{profile.name}"
-        try:
-            store.save(ref, key)
-            if store.load(ref) != key:
-                raise ValueError("OS 凭据存储回读校验不一致")
-        except Exception as exc:  # 存储/验证失败：旧连接原样保留
-            code = getattr(exc, "code", type(exc).__name__)
-            failed.append(f"{profile.name}: {code}")
-            updated.append(profile)
-            continue
-        migrated.append(profile.name)
-        updated.append(profile.model_copy(update={"credential_ref": ref, "api_key": SecretStr("")}))
-        changed = True
-    if changed:
-        try:
-            save_server_config(config.model_copy(update={"providers": updated}), path)
-        except OSError as exc:
-            # 元数据切换失败：磁盘仍是旧明文，旧连接可用；OS 存储已写入（可重试）
-            return {"migrated": [], "failed": [f"config.yaml 写入失败: {exc}"]}
-    return {"migrated": migrated, "failed": failed}
-
-
 def save_server_config(config: ServerConfig, path: Path) -> Path:
     """写回 config.yaml：连接增删改后落盘，重启仍生效。
 
@@ -399,7 +311,7 @@ def save_server_config(config: ServerConfig, path: Path) -> Path:
             if config.selection_mode == "explicit" and config.active_provider
             else {}
         ),
-        **({"selection_mode": "none"} if config.selection_mode == "none" else {}),
+        "selection_mode": config.selection_mode,
     }
     header = "# 由设置页或手工维护；模型来源只从这个文件读取，不读进程环境。\n"
     text = header + yaml.safe_dump(payload, allow_unicode=True, sort_keys=False)
@@ -421,7 +333,7 @@ def save_server_config(config: ServerConfig, path: Path) -> Path:
 
 
 def _profile_payload(profile: ProviderProfile) -> dict[str, object]:
-    """一个连接的磁盘形状：默认值不落盘，旧文件格式零扰动。
+    """将连接元数据序列化为配置文件。
 
     订阅连接不写 ``api_key``：那条记录里根本没有 key，写一个空串会让手工读配置的人
     以为「填一下就能用」，而实际需要的是重新登录。
@@ -434,18 +346,7 @@ def _profile_payload(profile: ProviderProfile) -> dict[str, object]:
         "default_model": profile.default_model,
         **({"display_name": profile.display_name} if profile.display_name else {}),
         **({"models": list(profile.models)} if profile.models else {}),
-        # 容量按精确模型写入；未填的项不落盘，文件里只看得到作者真的填过的值。
-        **(
-            {
-                "model_limits": {
-                    name: limit.model_dump(exclude_none=True)
-                    for name, limit in profile.model_limits.items()
-                }
-            }
-            if profile.model_limits
-            else {}
-        ),
-        # 服务商返回的容量单独保存：它随「获取模型列表」更新，不与作者手填的值混写。
+        # 服务商返回的容量随「获取模型列表」更新。
         **(
             {
                 "model_metadata": {
@@ -462,7 +363,7 @@ def _profile_payload(profile: ProviderProfile) -> dict[str, object]:
         **({"api": profile.api} if profile.api != "openai-completions" else {}),
         **({"auth_method": "subscription"} if subscription else {}),
         **({"auth_provider": profile.auth_provider} if profile.auth_provider else {}),
-        # V03-1.3：OS 凭据存储引用按需写入（明文 Key 迁移后为空串）
+        # V03-1.3：OS 凭据存储引用按需写入
         **({"credential_ref": profile.credential_ref} if profile.credential_ref else {}),
     }
 
@@ -474,11 +375,6 @@ def mask_key(key: str) -> str:
     if len(key) <= 8:
         return "…"
     return f"…{key[-4:]}"
-
-
-def is_loopback_url(url: str) -> bool:
-    """本机地址判断（兼容旧导入路径）。"""
-    return urlsplit(url).hostname in ("localhost", "127.0.0.1", "::1")
 
 
 class ProviderBook:
@@ -507,17 +403,7 @@ class ProviderBook:
         self._transform = transform
         # 订阅连接的续期由授权服务完成：凭据存储只负责存放，不解释令牌。
         self._auth = auth
-        self.credential_migration: dict[str, list[str]] = {"migrated": [], "failed": []}
         if credentials is not None:
-            # 升级顺序（V03-1.3）：新存储写入并验证 → 元数据切换 → 清理旧
-            # Key 字段；失败保持旧连接可恢复，报告由调用方明确提示。
-            self.credential_migration = migrate_plaintext_credentials(
-                config, credentials, config_path or DEFAULT_CONFIG_PATH
-            )
-            if self.credential_migration["migrated"]:
-                # 迁移把明文换成了引用并写回磁盘：内存视图按磁盘重读，避免
-                # 继续持有一份「有明文 key、没有 credential_ref」的旧对象。
-                config = load_server_config(config_path or DEFAULT_CONFIG_PATH)
             config = _materialize_credentials(config, credentials)
         if self._transform is not None:
             config = self._transform(config)
@@ -827,7 +713,6 @@ __all__ = [
     "ServerConfig",
     "build_provider",
     "config_revision",
-    "is_loopback_url",
     "load_server_config",
     "mask_key",
     "save_server_config",

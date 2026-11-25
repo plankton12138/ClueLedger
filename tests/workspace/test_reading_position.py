@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 
 from hastings.server.file_app import create_workspace_app
 from hastings.workspace.files import Workspace
-from hastings.workspace.state import RecentWorkspaces, conversation_root
+from hastings.workspace.state import RecentWorkspaces, workspace_state_root
 
 
 def test_reading_position_survives_restart_and_rename_without_model(tmp_path: Path) -> None:
@@ -25,7 +25,7 @@ def test_reading_position_survives_restart_and_rename_without_model(tmp_path: Pa
         "/api/file-workspaces", json={"path": str(tmp_path / "book"), "create": True}
     ).json()
     wid = created["id"]
-    root = conversation_root(registry.root, wid)
+    root = workspace_state_root(registry.root, wid)
     url = f"/api/file-workspaces/{wid}/reading-position"
     assert api.get(url).json()["path"] is None
     assert not (root / "reading-position.json").exists()
@@ -50,4 +50,4 @@ def test_reading_position_survives_restart_and_rename_without_model(tmp_path: Pa
     )
     assert deleted.status_code == 200, deleted.text
     assert api.patch(new_url, json=position).status_code == 404
-    assert not conversation_root(registry.root, renamed["id"]).exists()
+    assert not workspace_state_root(registry.root, renamed["id"]).exists()

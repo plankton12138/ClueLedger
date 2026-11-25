@@ -11,8 +11,8 @@ from pathlib import Path
 import pytest
 
 from hastings.workspace.assembly import Exclusion
-from hastings.workspace.disclosure import ObservedEvidence
 from hastings.workspace.errors import WorkspaceError
+from hastings.workspace.evidence import ObservedEvidence
 from hastings.workspace.files import Workspace
 from hastings.workspace.timeline import (
     TimelineEntry,

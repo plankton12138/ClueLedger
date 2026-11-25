@@ -26,7 +26,7 @@ from hastings.workspace.conversation_context import replay_public_messages
 from hastings.workspace.errors import WorkspaceError
 from hastings.workspace.git import GitRepo
 from hastings.workspace.service import ProviderFactory, TurnService
-from hastings.workspace.state import ConversationStore, RecentWorkspaces, conversation_root
+from hastings.workspace.state import ConversationStore, RecentWorkspaces, workspace_state_root
 from tau_agent.messages import AssistantMessage, TextContent, ToolCall, UserMessage
 from tau_agent.provider_events import AssistantDoneEvent, AssistantErrorEvent, AssistantStartEvent
 
@@ -212,14 +212,14 @@ def test_turn_writes_chapter_and_records_git_commit(
                         "mode": "edit",
                         "summary": "写第一章",
                         "authorization": "写第一章",
-                        "grants": [{"action": "create", "path": "设定集/线索.md"}],
+                        "grants": [{"action": "create", "path": "正文/0003 脚印.md"}],
                     },
                 ),
                 ToolCall(
                     id="c1",
                     name="write_file",
                     arguments={
-                        "path": "设定集/线索.md",
+                        "path": "正文/0003 脚印.md",
                         "text": "# 雨夜\n\n侦探抵达旅馆。\n",
                     },
                 ),
@@ -247,10 +247,10 @@ def test_turn_writes_chapter_and_records_git_commit(
     ]
     assert events[-1]["status"] == "completed"
     assert events[-1]["recording"] == "committed"
-    assert events[-1]["changed_paths"] == ["设定集/线索.md"]
+    assert events[-1]["changed_paths"] == ["正文/0003 脚印.md"]
 
     root = tmp_path / "雪山旅馆"
-    assert (root / "设定集/线索.md").is_file()
+    assert (root / "正文/0003 脚印.md").is_file()
     subjects = [commit.subject for commit in GitRepo(root).log()]
     assert subjects[0] == "写作：写第一章，雨夜"
     # 标题取首条提示，便于在列表里辨认。
@@ -354,7 +354,7 @@ def test_empty_create_is_rejected_and_leaves_no_conversation(
     listed = _listed(client, workspace_id)
     assert listed["items"] == []
     assert provider.calls == 0
-    state_root = conversation_root(tmp_path / "state", workspace_id)
+    state_root = workspace_state_root(tmp_path / "state", workspace_id)
     assert not list(state_root.glob("*.jsonl"))
 
 
@@ -413,7 +413,7 @@ def test_index_is_rebuilt_from_the_log(
     accepted = _accept(client, workspace_id, "写第一章")
     _wait_until(client, workspace_id, accepted["conversation_id"], _finished)
 
-    index = conversation_root(tmp_path / "state", workspace_id) / "conversations.json"
+    index = workspace_state_root(tmp_path / "state", workspace_id) / "conversations.json"
     index.unlink()
 
     listed = _listed(client, workspace_id)
@@ -571,13 +571,13 @@ def test_two_conversations_share_workspace_files(
                         "mode": "edit",
                         "summary": "写第一章",
                         "authorization": "写第一章",
-                        "grants": [{"action": "create", "path": "设定集/线索.md"}],
+                        "grants": [{"action": "create", "path": "正文/0003 脚印.md"}],
                     },
                 ),
                 ToolCall(
                     id="c1",
                     name="write_file",
-                    arguments={"path": "设定集/线索.md", "text": "# 雨夜\n\nA 写的。\n"},
+                    arguments={"path": "正文/0003 脚印.md", "text": "# 雨夜\n\nA 写的。\n"},
                 ),
             ),
             _text_turn("写好了。"),
@@ -592,9 +592,9 @@ def test_two_conversations_share_workspace_files(
     second = _accept(client, workspace_id, "第一章现在是什么内容？")
     _wait_until(client, workspace_id, second["conversation_id"], _finished)
 
-    assert (tmp_path / "雪山旅馆/设定集/线索.md").is_file()
+    assert (tmp_path / "雪山旅馆/正文/0003 脚印.md").is_file()
     # B 的系统提示按当前作品装配，能看到 A 写出来的章节。
-    assert "设定集/线索.md" in provider.requests[-1]["system"]
+    assert "正文/0003 脚印.md" in provider.requests[-1]["system"]
 
 
 # -- 并发与停止 -----------------------------------------------------------
@@ -613,13 +613,13 @@ def test_second_turn_is_rejected_while_one_is_running(
                         "mode": "edit",
                         "summary": "写第一章",
                         "authorization": "写第一章",
-                        "grants": [{"action": "create", "path": "设定集/线索.md"}],
+                        "grants": [{"action": "create", "path": "正文/0003 脚印.md"}],
                     },
                 ),
                 ToolCall(
                     id="c1",
                     name="write_file",
-                    arguments={"path": "设定集/线索.md", "text": "# 雨夜\n"},
+                    arguments={"path": "正文/0003 脚印.md", "text": "# 雨夜\n"},
                 ),
             ),
             [],
@@ -651,7 +651,7 @@ def test_second_turn_is_rejected_while_one_is_running(
     events = _wait_until(client, workspace_id, conversation_id, _finished)
     assert events[-1]["status"] == "stopped"
     # 停止不撤销已经写进去的内容。
-    assert (tmp_path / "雪山旅馆/设定集/线索.md").is_file()
+    assert (tmp_path / "雪山旅馆/正文/0003 脚印.md").is_file()
 
 
 def test_busy_workspace_rejects_a_new_conversation_without_creating_it(
@@ -691,13 +691,13 @@ def test_stop_marks_partial_commit(
                         "mode": "edit",
                         "summary": "写第一章",
                         "authorization": "写第一章",
-                        "grants": [{"action": "create", "path": "设定集/线索.md"}],
+                        "grants": [{"action": "create", "path": "正文/0003 脚印.md"}],
                     },
                 ),
                 ToolCall(
                     id="c1",
                     name="write_file",
-                    arguments={"path": "设定集/线索.md", "text": "# 雨夜\n\n写到一半。\n"},
+                    arguments={"path": "正文/0003 脚印.md", "text": "# 雨夜\n\n写到一半。\n"},
                 ),
             ),
             [],
@@ -729,15 +729,15 @@ def test_stop_marks_partial_commit(
 def test_stop_works_before_the_model_is_called(tmp_path: Path) -> None:
     """受理阶段就能停止：不调用模型，也不留下「轮次不存在」。"""
     workspace = _create_workspace(tmp_path)
-    store = ConversationStore(conversation_root(tmp_path / "state", "w1"))
+    store = ConversationStore(workspace_state_root(tmp_path / "state", "w1"))
     provider = ScriptedProvider([_text_turn("不该被调用")])
     service = TurnService(workspace, store, lambda: _snapshot(provider))
 
     async def scenario() -> tuple[bool, list[dict[str, Any]]]:
         info = await service.accept("写第一章", "k1")
-        stopped = await service.stop(info.turn_id)
+        operation = await service.pause_operation(info.operation_id, "pause")
         await service.wait(info.turn_id)
-        return stopped, list(store.events(info.conversation_id))
+        return operation.status == "paused", list(store.events(info.conversation_id))
 
     stopped, events = asyncio.run(scenario())
 
@@ -787,7 +787,7 @@ def test_unfinished_turn_is_marked_interrupted_on_restart(
         create_workspace_app(workspaces=book, provider_factory=lambda: _snapshot(provider))
     )
     workspace_id = _workspace(client, tmp_path)
-    store = ConversationStore(conversation_root(book.root, workspace_id))
+    store = ConversationStore(workspace_state_root(book.root, workspace_id))
     accepted = store.create_with_first_turn(text="写第一章", request_key="k1", turn_id="t_old")
     # 崩在工具阶段：最后一条不是 turn_started 也要识别出来。
     store.append(
@@ -821,7 +821,7 @@ def test_restart_recovers_reply_after_truncated_log_tail(
         create_workspace_app(workspaces=book, provider_factory=lambda: _snapshot(provider))
     )
     workspace_id = _workspace(client, tmp_path)
-    store = ConversationStore(conversation_root(book.root, workspace_id))
+    store = ConversationStore(workspace_state_root(book.root, workspace_id))
     accepted = store.create_with_first_turn(text="写第一章", request_key="k1", turn_id="t_old")
     conversation_id = accepted.conversation_id
     # 崩之前：内容块已经收尾，只差那条正式回复与响应终态。
@@ -1098,13 +1098,13 @@ def test_reference_selection_limits_write_until_read(
                         "mode": "edit",
                         "summary": "参考第一章写第三章",
                         "authorization": "参考第一章",
-                        "grants": [{"action": "create", "path": "设定集/真相.md"}],
+                        "grants": [{"action": "create", "path": "正文/0004 揭晓.md"}],
                     },
                 ),
                 ToolCall(
                     id="c1",
                     name="write_file",
-                    arguments={"path": "设定集/真相.md", "text": "# 新章\n"},
+                    arguments={"path": "正文/0004 揭晓.md", "text": "# 新章\n"},
                 ),
             ),
             _text_turn("参考还没读完。"),
@@ -1131,7 +1131,7 @@ def test_reference_selection_limits_write_until_read(
 
     failed = next(event for event in events if event["type"] == "tool_finished" and not event["ok"])
     assert "REFERENCE_NOT_FULLY_READ_CONFLICT" in failed["summary"]
-    assert not (tmp_path / "雪山旅馆/设定集/真相.md").exists()
+    assert not (tmp_path / "雪山旅馆/正文/0004 揭晓.md").exists()
 
     # 材料状态写进系统提示：模型知道只提供了部分原文，而不是读过全文。
     assert "已提供部分原文" in provider.requests[0]["system"]
@@ -1227,14 +1227,14 @@ def test_scope_is_recorded_and_writes_follow_it(
                         "mode": "edit",
                         "summary": "写第三章的问询",
                         "authorization": "只改第三章",
-                        "grants": [{"action": "create", "path": "设定集/线索.md"}],
-                        "denied_paths": ["设定集/角色小传/林远.md"],
+                        "grants": [{"action": "create", "path": "正文/0003 脚印.md"}],
+                        "denied_paths": ["正文/0005 林远.md"],
                     },
                 ),
                 ToolCall(
                     id="c1",
                     name="write_file",
-                    arguments={"path": "设定集/线索.md", "text": "# 书房\n\n问询。\n"},
+                    arguments={"path": "正文/0003 脚印.md", "text": "# 书房\n\n问询。\n"},
                 ),
             ),
             _text_turn("第三章写好了。"),
@@ -1249,10 +1249,10 @@ def test_scope_is_recorded_and_writes_follow_it(
     assert scope["version"] == 1
     assert scope["summary"] == "写第三章的问询"
     assert scope["authorization"] == "只改第三章"
-    assert scope["grants"] == [{"action": "create", "path": "设定集/线索.md"}]
-    assert scope["denied_paths"] == ["设定集/角色小传/林远.md"]
+    assert scope["grants"] == [{"action": "create", "path": "正文/0003 脚印.md"}]
+    assert scope["denied_paths"] == ["正文/0005 林远.md"]
     assert all(event["ok"] for event in events if event["type"] == "tool_finished")
-    assert (tmp_path / "雪山旅馆/设定集/线索.md").is_file()
+    assert (tmp_path / "雪山旅馆/正文/0003 脚印.md").is_file()
 
 
 # -- 写后检查 ---------------------------------------------------------------
@@ -1336,7 +1336,7 @@ def test_write_then_check_enters_readonly_phase(
     tmp_path: Path, client_factory: Callable[[ProviderFactory], TestClient]
 ) -> None:
     """作者说「改完检查」：修改落盘后同一轮进入只读检查，工具换成检查工具集。"""
-    chapter = "设定集/线索.md"
+    chapter = "正文/0003 脚印.md"
     text = "# 书房\n\n侦探在书房发现一枚脚印。\n"
     workspace = _create_workspace(tmp_path)
     created = workspace.write(chapter, text, expected_digest=None)
@@ -1390,7 +1390,7 @@ def test_write_then_check_enters_readonly_phase(
     )
     client = client_factory(lambda: _snapshot(provider))
     workspace_id = _workspace(client, tmp_path)
-    _seed_review_states(workspace, conversation_root(tmp_path / "state", workspace_id))
+    _seed_review_states(workspace, workspace_state_root(tmp_path / "state", workspace_id))
     accepted = _accept(client, workspace_id, "只改第三章，改完检查时间线")
     events = _wait_until(client, workspace_id, accepted["conversation_id"], _finished)
 
@@ -1412,33 +1412,21 @@ def test_write_then_check_enters_readonly_phase(
     # 修改保留：检查阶段不撤销已经写入的内容。
     assert "两枚脚印" in workspace.read(chapter).text
     review_system = provider.requests[2]["system"]
-    assert "两枚脚印" in review_system and "设定集/线索.md" in review_system
+    assert "正文/0003 脚印.md" in review_system
     injections = [e for e in events if e["type"] == "state_injected"]
     assert [e["profile"] for e in injections] == ["writer", "review"]
-    assert "settings" in {p["key"] for p in injections[-1]["parts"]}
+    assert "catalog" in {p["key"] for p in injections[-1]["parts"]}
 
 
 def _seed_review_states(workspace: Any, root: Path) -> None:
-    from hastings.workspace.character_states import (
-        CharacterStateStore,
-        StateSnapshot,
-        publish_states,
-    )
     from hastings.workspace.clues import ClueEntry, ClueStore, publish_clues
-    from hastings.workspace.disclosure import ObservedEvidence
+    from hastings.workspace.evidence import ObservedEvidence
     from hastings.workspace.timeline import TimelineEntry, TimelineStore, publish_timeline
 
-    person = "设定集/角色小传/林静.md"
-    workspace.write(person, "# 林静\n", expected_digest=None)
     source = workspace.write(
         "正文/0001 雨夜.md", "林静死在书房，门边留有脚印。", expected_digest=None
     )
     evidence = ObservedEvidence(source.path, source.digest, 0, len(source.text), source.text)
-    publish_states(
-        workspace,
-        CharacterStateStore(root),
-        (StateSnapshot(person, workspace.read(person).digest, 1, "书房", False, "", evidence),),
-    )
     publish_timeline(
         workspace, TimelineStore(root), (TimelineEntry(1, "第一章深夜", "", "书房", evidence),)
     )
@@ -1456,9 +1444,6 @@ def test_state_cutoff_reaches_model_and_request_identity(
     workspace = _create_workspace(tmp_path)
     workspace.write("正文/0001 雨夜.md", "第一章。", expected_digest=None)
     workspace.write("正文/0009 揭晓.md", "第九章。", expected_digest=None)
-    workspace.write(
-        "设定集/角色小传/林静.md", "---\nrevealed: [9:秘密身份]\n---\n# 林静", expected_digest=None
-    )
     provider = ScriptedProvider([_text_turn("只讨论。")])
     client = client_factory(lambda: _snapshot(provider))
     workspace_id = _workspace(client, tmp_path)
@@ -1531,7 +1516,7 @@ def test_check_phase_shares_the_turn_budget(tmp_path: Path) -> None:
             _text_turn("检查完成，时间线一致。"),
         ]
     )
-    store = ConversationStore(conversation_root(tmp_path / "state", "w1"))
+    store = ConversationStore(workspace_state_root(tmp_path / "state", "w1"))
     service = TurnService(workspace, store, lambda: _snapshot(provider), max_turns=2)
 
     async def scenario() -> list[dict[str, Any]]:
@@ -1578,7 +1563,7 @@ def test_review_failure_has_actionable_reason(tmp_path: Path, failure: str) -> N
         turns.append(_text_turn("结束。"))
         expected = "REVIEW_SCOPE_INVALID"
     provider = ScriptedProvider(turns)
-    store = ConversationStore(conversation_root(tmp_path / "state", "w1"))
+    store = ConversationStore(workspace_state_root(tmp_path / "state", "w1"))
     service = TurnService(
         workspace, store, lambda: _snapshot(provider), max_turns=1 if failure == "limit" else 8
     )
@@ -1664,7 +1649,7 @@ def test_failed_review_preserves_written_changes(tmp_path: Path, failure: str) -
         )
         turns.append(_text_turn("结束。"))
         expected = "REVIEW_SCOPE_INVALID"
-    store = ConversationStore(conversation_root(tmp_path / "state", "w1"))
+    store = ConversationStore(workspace_state_root(tmp_path / "state", "w1"))
     service = TurnService(
         workspace,
         store,
@@ -1720,7 +1705,7 @@ def test_review_can_correct_target_after_scope_rejection(tmp_path: Path) -> None
             _text_turn("检查完成。"),
         ]
     )
-    store = ConversationStore(conversation_root(tmp_path / "state", "w1"))
+    store = ConversationStore(workspace_state_root(tmp_path / "state", "w1"))
     service = TurnService(workspace, store, lambda: _snapshot(provider))
 
     async def scenario() -> list[dict[str, Any]]:

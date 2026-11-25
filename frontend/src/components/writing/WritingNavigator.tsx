@@ -41,7 +41,6 @@ export default function WritingNavigator({
   type RenameTarget =
     | { kind: "chapter"; id: string; label: string; prosePath: string | null }
     | { kind: "prose"; path: string; label: string; digest: string };
-  const catalog = useWorkspaceStore(state => state.catalog);
   const currentId = useWorkspaceStore(state => state.currentId);
   const moduleOpen = useWorkspaceModulesStore(state => state.selected?.workspaceId === currentId);
   const extras = useRef<HTMLDetailsElement>(null);
@@ -72,7 +71,6 @@ export default function WritingNavigator({
       entry,
     })),
   ].sort((left, right) => left.order - right.order);
-  const documents = [...catalog.characters, ...catalog.settings].filter(entry => entry.exists);
 
   function beginRename(chapter: Chapter) {
     setRenaming({
@@ -85,8 +83,7 @@ export default function WritingNavigator({
     setRenameError(null);
   }
   function beginRenameProse(entry: Prose) {
-    // 兼容还没重新加载的旧工作台投影：缺少 name 时退回显示名，避免输入框为空。
-    const initial = entry.name || entry.title || "";
+    const initial = entry.name;
     setRenaming({ kind: "prose", path: entry.path, label: entry.title, digest: entry.digest });
     setRenameTitle(initial);
     setRenameError(null);
@@ -189,22 +186,6 @@ export default function WritingNavigator({
           </li>}
         </ul>
       </details>
-
-
-      {documents.length > 0 && <section>
-        <h2 className="toc-head">资料</h2>
-        <ul className="toc-group">
-          {documents.map(entry => <li className="toc-line" key={entry.path}>
-            <button
-              className={`toc-row px-2 py-1 ${selectedProsePath === entry.path ? "on" : ""}`}
-              onClick={() => onProse(entry.path)}
-            >
-              <span className="writing-nav-title">{entry.display_title}</span>
-            </button>
-          </li>)}
-        </ul>
-      </section>}
-
       <details className="writing-nav-extras" ref={extras}>
         <summary>作品模块</summary>
         <div className="writing-nav-module-hint">

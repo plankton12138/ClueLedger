@@ -24,8 +24,8 @@ from hastings.prompts.sections import (
     timeline_next_note,
 )
 from hastings.workspace.assembly import Exclusion
-from hastings.workspace.disclosure import EntryStatus, ObservedEvidence, check_evidence
 from hastings.workspace.errors import WorkspaceError
+from hastings.workspace.evidence import EntryStatus, ObservedEvidence, check_evidence
 from hastings.workspace.files import Workspace
 from hastings.workspace.state_store import current_chapter, read_records, write_records
 

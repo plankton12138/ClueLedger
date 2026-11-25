@@ -19,8 +19,8 @@ from hastings.workspace.clue_models import (
 )
 from hastings.workspace.clue_store import ClueLedgerStore
 from hastings.workspace.clues import ClueStore, build_clues, publish_clues
-from hastings.workspace.disclosure import ObservedEvidence
 from hastings.workspace.errors import WorkspaceError
+from hastings.workspace.evidence import ObservedEvidence
 from hastings.workspace.files import Workspace
 from hastings.workspace.state import RecentWorkspaces, workspace_state_root
 

@@ -50,7 +50,9 @@ class SessionState:
         ``None`` selects the empty path before the first root entry.
         """
         resolved_leaf_id = (
-            _last_non_leaf_id(entries) if leaf_id is _UNSET_LEAF_ID else cast(str | None, leaf_id)
+            (entries[-1].id if entries else None)
+            if leaf_id is _UNSET_LEAF_ID
+            else cast(str | None, leaf_id)
         )
         replay_entries = (
             path_to_entry(entries, resolved_leaf_id) if resolved_leaf_id is not None else []
@@ -91,8 +93,6 @@ class SessionState:
                     thinking_level = entry.thinking_level
                 case "label":
                     pass  # Resolved globally above so off-path bookmarks remain visible.
-                case "leaf":
-                    pass  # Backward-compatible historical record; never selects the tip.
                 case "session_info":
                     session_info = entry
                 case "custom":
@@ -141,13 +141,6 @@ def _resolve_labels(entries: list[SessionEntry]) -> tuple[dict[str, str], dict[s
     return labels, timestamps
 
 
-def _last_non_leaf_id(entries: list[SessionEntry]) -> str | None:
-    for entry in reversed(entries):
-        if entry.type != "leaf":
-            return entry.id
-    return None
-
-
 def _apply_compaction(
     message_rows: list[tuple[str, AgentMessage]],
     entry: CompactionEntry,
@@ -155,24 +148,6 @@ def _apply_compaction(
     path_before: list[SessionEntry],
 ) -> list[tuple[str, AgentMessage]]:
     summary_row = (entry.id, UserMessage(content=_format_compaction_summary(entry.summary)))
-
-    # Tau originally persisted arbitrary replacement-id sets. Explicit legacy
-    # fields take precedence, including an empty list, so old sessions retain
-    # their exact replay behavior.
-    if "replaces_entry_ids" in entry.model_fields_set:
-        replaced_ids = set(entry.replaces_entry_ids)
-        retained: list[tuple[str, AgentMessage]] = []
-        inserted_summary = False
-        for entry_id, message in message_rows:
-            if entry_id not in replaced_ids:
-                retained.append((entry_id, message))
-                continue
-            if not inserted_summary:
-                retained.append(summary_row)
-                inserted_summary = True
-        if not inserted_summary:
-            retained.append(summary_row)
-        return retained
 
     # Pi resolves the boundary against the complete active path, not only
     # message-producing entries. Reorder retained context by that path as well:

@@ -4144,7 +4144,7 @@ def _ordered_tree_entries(entries: list[SessionEntry]) -> tuple[SessionEntry, ..
 def _tree_layout(
     entries: list[SessionEntry],
 ) -> tuple[tuple[SessionEntry, ...], dict[str, int]]:
-    tree_entries = [entry for entry in entries if entry.type != "leaf"]
+    tree_entries = list(entries)
     children_by_parent: dict[str | None, list[SessionEntry]] = {}
     entries_by_id: dict[str, SessionEntry] = {}
     for entry in tree_entries:

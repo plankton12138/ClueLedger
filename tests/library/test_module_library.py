@@ -437,19 +437,3 @@ def test_concurrent_publishes_let_only_one_through(tmp_path: Path) -> None:
         "MODULE_HEAD_STALE_CONFLICT"
     )
     assert lib.revisions(module_id=module_id)["total"] == 2
-
-
-def test_opening_a_legacy_workspace_writes_nothing(tmp_path: Path) -> None:
-    """旧作品打开只读：不建库、不改设定文件；库只在第一次作者操作时创建。"""
-    root = tmp_path / "旧作品"
-    workspace = Workspace.create(root)
-    workspace.write("设定集/线索.md", "门锁有擦痕。", expected_digest=None)
-    before = {path: path.read_bytes() for path in root.rglob("*") if path.is_file()}
-
-    library = ModuleLibrary(tmp_path / "库")
-    assert library.modules()["total"] == 0
-    assert library.identity is None
-
-    after = {path: path.read_bytes() for path in root.rglob("*") if path.is_file()}
-    assert before == after
-    assert not (tmp_path / "库" / "library.json").exists()

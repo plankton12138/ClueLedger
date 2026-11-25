@@ -11,7 +11,7 @@
 几条边界：
 
 - 只查本轮装配里的精确版本；未装模块不会因为名字相似出现在候选里。
-- 正文观察按作品隔离；过期投影与过期旧版记录不当作当前依据，只在警告里说明跳过了哪一章。
+- 正文观察按作品隔离；过期投影不当作当前依据，只在警告里说明跳过了哪一章。
 - 排序是确定性的：显式 ID／关联 → 章区间 → 模块 → 关键词 → 目录；同分按 ID。
 - 不做向量检索、不递归遍历；一次查询最多走装配里已有的简单关联。
 """
@@ -29,7 +29,6 @@ from typing import Literal
 from hastings.library.catalog import CatalogEntry, CatalogRevision
 from hastings.library.modules import ModuleLibrary
 from hastings.library.presets import PRESETS
-from hastings.workspace.chapter_index import ChapterIndexStore
 from hastings.workspace.clues import ClueEntry, ClueStore
 from hastings.workspace.errors import WorkspaceError
 from hastings.workspace.files import Workspace
@@ -42,7 +41,6 @@ from hastings.workspace.story_index import (
     EventObservation,
     StoryIndexStore,
 )
-from hastings.workspace.timeline import TimelineStore
 
 __all__ = [
     "DEFAULT_LIMIT",
@@ -56,7 +54,7 @@ __all__ = [
     "relevant_module_note",
 ]
 
-Source = Literal["author", "observed", "legacy_unverified"]
+Source = Literal["author", "observed"]
 Freshness = Literal["valid", "stale", "source_missing", "unavailable", "none"]
 
 DEFAULT_LIMIT = 20
@@ -69,7 +67,7 @@ MAX_SCAN_CHARS = 200_000
 MAX_SCAN_ENTRIES = 300
 MATCH_CONTEXT_CHARS = 120
 
-_SOURCE_RANK: dict[str, int] = {"author": 0, "observed": 1, "legacy_unverified": 2}
+_SOURCE_RANK: dict[str, int] = {"author": 0, "observed": 1}
 _MATCH_RANK: dict[str, int] = {"entity": 0, "relation": 1, "chapter": 2, "module": 3, "keyword": 4}
 _PLAN_MODULE_KINDS = frozenset({"clues", "plot"})
 
@@ -435,7 +433,7 @@ def _metrics(
     started: float,
 ) -> dict[str, object]:
     """这次查询实际扫了什么、命中了多少；阈值校准与漏检复盘都读这一份。"""
-    sources = {"author": 0, "observed": 0, "legacy_unverified": 0}
+    sources = {"author": 0, "observed": 0}
     matched: dict[str, int] = {}
     for hit in filtered:
         sources[hit.source] = sources.get(hit.source, 0) + 1
@@ -595,8 +593,6 @@ def _observation_hits(
     """本作品观察：统一章节索引优先，旧概览与时间锚点只在没有新投影时只读兜底。"""
     hits: list[MaterialHit] = []
     projections = StoryIndexStore(root).read_all()
-    legacy = ChapterIndexStore(root).read_all()
-    anchors = {item.chapter: item for item in TimelineStore(root).entries()}
     clues = ClueStore(root)
     glossary = GlossaryStore(root)
 
@@ -614,56 +610,6 @@ def _observation_hits(
         if query.chapter_paths and path not in query.chapter_paths:
             continue
         hits.extend(_projection_hits(path, projection, query))
-
-    for path, record in legacy.items():
-        if path in projections:
-            continue  # 新投影已接管这一章，旧概览不再作为第二份来源。
-        chapter = _chapter_number(path)
-        if chapter is None or chapter > as_of:
-            continue
-        if query.chapter_paths and path not in query.chapter_paths:
-            continue
-        status = ChapterIndexStore(root).status(record, workspace)
-        if status != "valid":
-            warnings.append(f"第{chapter}章的旧版概览已不能作为当前依据，未纳入查询。")
-            continue
-        if not query.kinds or "chapter_summary" in query.kinds:
-            haystack = f"{record.summary} {path}"
-            if _matches(haystack, query.text):
-                hits.append(
-                    MaterialHit(
-                        id=f"legacy-chapter:{path}",
-                        kind="chapter_summary",
-                        source="legacy_unverified",
-                        title=f"第{chapter}章",
-                        excerpt=_excerpt(record.summary),
-                        freshness="valid",
-                        matched_by=_matched(
-                            chapter_match=bool(query.chapter_paths),
-                            keyword_match=bool(query.text),
-                        ),
-                        chapter=chapter,
-                    )
-                )
-        anchor = anchors.get(chapter)
-        if anchor is not None and (not query.kinds or "timeline_anchor" in query.kinds):
-            haystack = f"{anchor.when} {anchor.span} {anchor.location}"
-            if _matches(haystack, query.text):
-                hits.append(
-                    MaterialHit(
-                        id=f"legacy-anchor:{path}",
-                        kind="timeline_anchor",
-                        source="legacy_unverified",
-                        title=f"第{chapter}章时间",
-                        excerpt=_excerpt(haystack),
-                        freshness="valid",
-                        matched_by=_matched(
-                            chapter_match=bool(query.chapter_paths),
-                            keyword_match=bool(query.text),
-                        ),
-                        chapter=chapter,
-                    )
-                )
 
     for clue in _valid_clues(workspace, clues, warnings):
         if clue.planted_chapter > as_of:

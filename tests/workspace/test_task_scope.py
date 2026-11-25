@@ -29,8 +29,8 @@ from tau_agent.tools import AgentTool
 
 _AUTHOR = ((1, "只改第三章，不动人物设定。"),)
 _CHAPTER = "正文/0003 书房里的脚印.md"
-_PROFILE = "设定集/角色小传/林远.md"
-_TRUTH = "设定集/真相.md"
+_PROFILE = "正文/0005 林远.md"
+_TRUTH = "正文/0004 揭晓.md"
 
 
 def _code(exc_info: pytest.ExceptionInfo[WorkspaceError]) -> str:
@@ -65,10 +65,10 @@ def test_permits_checks_both_ends_of_a_move() -> None:
     scope = WriteScope(
         mode="edit",
         grants=frozenset({Mutation("move", _CHAPTER, "正文/0004 新名.md")}),
-        denied_paths=frozenset({"设定集/真相.md"}),
+        denied_paths=frozenset({"正文/0004 揭晓.md"}),
     )
     assert scope.permits(Mutation("move", _CHAPTER, "正文/0004 新名.md")) is True
-    assert scope.permits(Mutation("move", _CHAPTER, "设定集/真相.md")) is False
+    assert scope.permits(Mutation("move", _CHAPTER, "正文/0004 揭晓.md")) is False
 
 
 def test_read_only_scope_permits_nothing() -> None:

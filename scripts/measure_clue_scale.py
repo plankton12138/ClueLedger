@@ -26,7 +26,7 @@ from hastings.workspace.clue_reviews import (
 from hastings.workspace.clue_models import ClueCoverage, ClueEntry
 from hastings.workspace.clue_store import ClueLedgerStore
 from hastings.workspace.clue_views import clue_detail, clue_list
-from hastings.workspace.disclosure import ObservedEvidence
+from hastings.workspace.evidence import ObservedEvidence
 from hastings.workspace.files import Workspace
 from hastings.workspace.materials import MaterialLedger, SourceRef
 from hastings.workspace.review import ReviewEvidence

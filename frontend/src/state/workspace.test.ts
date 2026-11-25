@@ -43,13 +43,9 @@ import { useConversationsStore } from "./conversations";
 import { useWorkspaceStore } from "./workspace";
 
 const CATALOG = {
-  chapters: [{ path: "正文/0001 雨夜.md", kind: "chapter", title: "雨夜", order: "0001", exists: true, size: 10 }],
-  characters: [
-    { path: "设定集/角色小传/林远.md", kind: "character", title: "林远", order: "", exists: true, size: 12 },
-  ],
-  settings: [
-    { path: "设定集/线索.md", kind: "setting", title: "线索", order: "", exists: true, size: 0 },
-    { path: "设定集/真相.md", kind: "setting", title: "真相", order: "", exists: true, size: 0 },
+  chapters: [
+    { path: "正文/0001 雨夜.md", kind: "chapter", title: "雨夜", order: "0001", exists: true, size: 10 },
+    { path: "正文/0002 来客.md", kind: "chapter", title: "来客", order: "0002", exists: true, size: 12 },
   ],
 };
 
@@ -118,7 +114,7 @@ describe("目录与文件", () => {
     await useWorkspaceStore.getState().init();
 
     expect(useWorkspaceStore.getState().currentId).toBe("w1");
-    expect(useWorkspaceStore.getState().catalog.chapters).toHaveLength(1);
+    expect(useWorkspaceStore.getState().catalog.chapters).toHaveLength(2);
     expect(useWorkspaceStore.getState().git?.initialized).toBe(true);
   });
 
@@ -144,7 +140,7 @@ describe("目录与文件", () => {
     finish({
       path: "正文/0001 雨夜.md", kind: "chapter", title: "雨夜", text: "# 雨夜",
       display_text: "# 雨夜", digest: "d1", size: 4, chapter_number: 1,
-      chapter_type: "regular", roles: [], metadata_warnings: [],
+      chapter_type: "regular", metadata_warnings: [],
     });
     await reading;
 
@@ -156,7 +152,7 @@ describe("目录与文件", () => {
   it("切回已读文章时先显示缓存，再回读校验", async () => {
     await useWorkspaceStore.getState().init();
     await useWorkspaceStore.getState().openPath("正文/0001 雨夜.md");
-    await useWorkspaceStore.getState().openPath("设定集/角色小传/林远.md");
+    await useWorkspaceStore.getState().openPath("正文/0002 来客.md");
 
     let finish!: (value: unknown) => void;
     api.readFile.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
@@ -171,7 +167,7 @@ describe("目录与文件", () => {
     finish({
       path: "正文/0001 雨夜.md", kind: "chapter", title: "雨夜", text: "# 雨夜\n\n改过的正文。",
       display_text: "# 雨夜\n\n改过的正文。", digest: "d2", size: 10, chapter_number: 1,
-      chapter_type: "regular", roles: [], metadata_warnings: [],
+      chapter_type: "regular", metadata_warnings: [],
     });
     await reading;
 
@@ -197,7 +193,7 @@ describe("目录与文件", () => {
 
     let finish!: (value: unknown) => void;
     api.readFile.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
-    const reading = useWorkspaceStore.getState().openPath("设定集/角色小传/林远.md");
+    const reading = useWorkspaceStore.getState().openPath("正文/0002 来客.md");
     const readsBeforeRefresh = api.readFile.mock.calls.length;
 
     await useWorkspaceStore.getState().refreshAll();
@@ -207,20 +203,20 @@ describe("目录与文件", () => {
     expect(useWorkspaceStore.getState().file?.path).toBe("正文/0001 雨夜.md");
 
     finish({
-      path: "设定集/角色小传/林远.md", kind: "character", title: "林远",
+      path: "正文/0002 来客.md", kind: "chapter", title: "来客",
       text: "# 林远", display_text: "# 林远", digest: "d3", size: 5,
-      roles: ["detective"], metadata_warnings: [],
+      metadata_warnings: [],
     });
     await reading;
 
-    expect(useWorkspaceStore.getState().file?.path).toBe("设定集/角色小传/林远.md");
-    expect(useWorkspaceStore.getState().selectedPath).toBe("设定集/角色小传/林远.md");
+    expect(useWorkspaceStore.getState().file?.path).toBe("正文/0002 来客.md");
+    expect(useWorkspaceStore.getState().selectedPath).toBe("正文/0002 来客.md");
   });
 
   it("换目录清空旧文件与对话，不把上一部作品带过去", async () => {
     await useWorkspaceStore.getState().init();
     await useWorkspaceStore.getState().openPath("正文/0001 雨夜.md");
-    api.listFiles.mockResolvedValue({ chapters: [], characters: [], settings: [] });
+    api.listFiles.mockResolvedValue({ chapters: [] });
 
     await useWorkspaceStore.getState().selectWorkspace("w1");
 
@@ -241,7 +237,7 @@ describe("目录与文件", () => {
     expect(useWorkspaceStore.getState().openingPath).toBeNull();
     await vi.waitFor(() => expect(api.listFiles).toHaveBeenCalled());
 
-    finishCatalog({ chapters: [], characters: [], settings: [] });
+    finishCatalog({ chapters: [] });
     await switching;
 
     expect(useWorkspaceStore.getState().fileLoading).toBe(false);
@@ -263,9 +259,9 @@ describe("目录与文件", () => {
     expect(useWorkspaceStore.getState().notice).toBe("已清理 1 个目录已不存在的作品。");
   });
 
-  it("刷新仍存在的角色小传时保留选择并回读原文", async () => {
+  it("刷新仍存在的章节时保留选择并回读原文", async () => {
     await useWorkspaceStore.getState().init();
-    const path = "设定集/角色小传/林远.md";
+    const path = "正文/0002 来客.md";
     await useWorkspaceStore.getState().openPath(path);
     api.readFile.mockClear();
     await useWorkspaceStore.getState().refreshAll();
@@ -273,17 +269,16 @@ describe("目录与文件", () => {
     expect(useWorkspaceStore.getState().selectedPath).toBe(path);
   });
 
-  it("角色被外部改名后刷新清空旧选择，并显示新目录", async () => {
+  it("章节被外部改名后刷新清空旧选择，并显示新目录", async () => {
     await useWorkspaceStore.getState().init();
-    await useWorkspaceStore.getState().openPath("设定集/角色小传/林远.md");
+    await useWorkspaceStore.getState().openPath("正文/0002 来客.md");
     api.listFiles.mockResolvedValue({
-      ...CATALOG,
-      characters: [{ ...CATALOG.characters[0], path: "设定集/角色小传/林侦探.md" }],
+      chapters: [CATALOG.chapters[0]!, { ...CATALOG.chapters[1]!, path: "正文/0002 夜访.md" }],
     });
     await useWorkspaceStore.getState().refreshAll();
     expect(useWorkspaceStore.getState().selectedPath).toBeNull();
-    expect(useWorkspaceStore.getState().catalog.characters[0]?.path)
-      .toBe("设定集/角色小传/林侦探.md");
+    expect(useWorkspaceStore.getState().catalog.chapters[1]?.path)
+      .toBe("正文/0002 夜访.md");
   });
 });
 

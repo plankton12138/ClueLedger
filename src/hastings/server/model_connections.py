@@ -36,7 +36,7 @@ from hastings.server.model_credential import (
     mask_account,
     save_subscription,
 )
-from hastings.server.model_limits import ModelCapacity, ModelLimitOverride
+from hastings.server.model_limits import ModelCapacity
 from hastings.server.model_probe import DiscoveryResult, ProbeResult, discover_models
 from hastings.server.model_probe import probe_response as run_response_probe
 from hastings.server.model_probe import probe_tool as run_tool_probe
@@ -76,7 +76,6 @@ class ConnectionDraft:
     default_model: str = ""
     #: 按精确模型名保存的容量；``None`` 表示沿用已保存的值，``{}`` 表示清空。
     #: 与模型列表分开保存：移除模型不删除它的容量，换回来还能继续用。
-    model_limits: dict[str, ModelLimitOverride] | None = None
     #: 服务商在模型列表里返回的容量；``None`` 表示沿用已保存的值。
     #: 它不是作者设置，而是最近一次「获取模型列表」读到的供应商事实。
     model_metadata: dict[str, ModelCapacity] | None = None
@@ -110,7 +109,6 @@ class ConnectionView:
     #: ``ready`` / ``expired`` / ``missing``：过期仍可续期，缺失则不可调用。
     auth_status: str = "missing"
     #: 作者填写的容量；未配置的模型按未知处理，界面据此给出设置入口。
-    model_limits: dict[str, ModelLimitOverride] = field(default_factory=dict)
     #: 服务商返回的容量；界面把它作为「自动识别」的来源展示。
     model_metadata: dict[str, ModelCapacity] = field(default_factory=dict)
 
@@ -623,7 +621,6 @@ class ModelConnectionService:
             models=models,
             default_model=default_model,
             # 容量只能来自服务端发现；旧手动覆盖在保存时清空。
-            model_limits={},
             model_metadata=dict(
                 self._discovered_capacity.get(
                     (draft.catalog_id.strip(), draft.api, base_url.rstrip("/")),
@@ -671,7 +668,6 @@ class ModelConnectionService:
             credential_ref=credential_ref,
             default_model=clean.default_model,
             models=list(clean.models),
-            model_limits=dict(clean.model_limits or {}),
             model_metadata=dict(clean.model_metadata or {}),
             catalog_id=clean.catalog_id,
             api=clean.api,
@@ -703,7 +699,6 @@ class ModelConnectionService:
             auth_provider=profile.auth_provider,
             account=account,
             auth_status=profile.auth_status,
-            model_limits=dict(profile.model_limits),
             model_metadata=dict(profile.model_metadata),
         )
 

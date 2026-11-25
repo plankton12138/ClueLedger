@@ -64,8 +64,6 @@ export interface ModelConnection {
   /** 订阅账号的脱敏标识；API Key 连接为空串。 */
   account: string;
   auth_status: AuthStatus;
-  /** 按精确模型名保存的容量；未出现的模型按未知处理，界面不显示百分比。 */
-  model_limits: Record<string, ModelLimitInput>;
   /** 服务商在模型列表里返回的容量；与作者手填的容量分开。 */
   model_metadata: Record<string, ModelCapacityInput>;
 }

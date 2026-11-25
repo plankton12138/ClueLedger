@@ -7,7 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
-from hastings.workspace.disclosure import ObservedEvidence
+from hastings.workspace.evidence import ObservedEvidence
 
 ClueStatus = Literal["open", "resolved", "dropped"]
 CoverageOutcome = Literal["found", "empty", "insufficient"]

@@ -549,7 +549,7 @@ def test_server_discovery_capacity_is_saved_without_client_roundtrip(tmp_path: P
     assert discovered.status_code == 200
     assert discovered.json()["limits"]["deepseek-chat"]["context_window_tokens"] == 64_000
     connection = _create(client)["connections"][0]
-    assert connection["model_limits"] == {}
+    assert "model_limits" not in connection
     assert connection["model_metadata"]["deepseek-chat"]["context_window_tokens"] == 64_000
     name = connection["name"]
     updated = client.patch(

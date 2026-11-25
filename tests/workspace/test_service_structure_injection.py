@@ -14,7 +14,7 @@ from hastings.workspace.files import Workspace
 from hastings.workspace.materials import ContextSnapshot
 from hastings.workspace.prose_ledger import LEDGER_FILENAME, ProseLedger, save_ledger
 from hastings.workspace.service import TurnInfo, TurnService
-from hastings.workspace.state import ConversationStore, conversation_root
+from hastings.workspace.state import ConversationStore, workspace_state_root
 
 _STRUCTURE = "## 铁律\n不写超自然力量\n\n## 骨架\n- 第 1 章：雨夜"
 
@@ -25,7 +25,7 @@ class _Provider:
 
 def _service(tmp_path: Path) -> tuple[TurnService, Workspace]:
     workspace = Workspace.create(tmp_path / "雪山旅馆")
-    store = ConversationStore(conversation_root(tmp_path / "state", "w1"))
+    store = ConversationStore(workspace_state_root(tmp_path / "state", "w1"))
 
     def factory() -> ModelSnapshot:
         return ModelSnapshot(

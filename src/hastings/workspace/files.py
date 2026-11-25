@@ -1,15 +1,6 @@
-"""作品目录的文件规则（0.5）。
+"""作品正文和结构文档的路径校验、读取与指纹写入。
 
-作品就是一个本地目录：``正文/`` 下每章一个 Markdown 文件，``设定集/角色小传/``
-下一名角色一个文件，线索与真相为固定文件。这个模块只回答「哪些路径属于作品、当前内容是什么、这次写入是否基于我读到的
-那一份」，不解析段落、不保存章节清单、不写数据库。目录本身就是内容依据，因此外部
-编辑器的改动无需同步即可被读到。
-
-路径校验分两层：词法上只接受章节、角色和固定设定的相对路径；访问前再把解析后的目录与作品根比对，
-拒绝符号链接、目录联接和任何越出根目录的结果。只做词法检查不足以保护 Windows 上的
-目录联接，所以两层都保留。
-
-写入用同目录临时文件替换，避免出现半个文件；写入前必须给出上次读取的指纹，
+路径校验先验证相对路径，再拒绝解析后越出作品根目录的路径。
 ``expected_digest=None`` 只表示「创建尚不存在的文件」，不能当作无条件覆盖。
 ``Workspace`` 还可以注入章节策略：应用内创建或修改正文前，必须先有已确认的最小构思；
 导入和联合提交是显式例外，前者产生只读的未挂计划正文，后者由开始事务预先授权。
@@ -31,10 +22,7 @@ from typing import Literal, Protocol
 from hastings.workspace.errors import WorkspaceError
 from hastings.workspace.metadata import (
     ChapterType,
-    Role,
-    check_character_metadata,
     parse_chapters,
-    parse_character,
 )
 
 
@@ -48,12 +36,8 @@ def has_chapter_content(text: str) -> bool:
 
 __all__ = [
     "BODY_DIR",
-    "CHARACTERS_DIR",
     "ChapterWriteGuard",
     "FileKind",
-    "SETTINGS_DIR",
-    "SETTING_FILES",
-    "SETTING_PATHS",
     "Catalog",
     "FileEntry",
     "FileView",
@@ -68,19 +52,10 @@ __all__ = [
 ]
 
 BODY_DIR = "正文"
-SETTINGS_DIR = "设定集"
-CHARACTERS_DIR = f"{SETTINGS_DIR}/角色小传"
 #: 结构文档固定位于作品根目录（v1.1 M2）；比一般受管文件少一层目录。
 #: 与 ``structure_document.py: STRUCTURE_FILENAME`` 保持一致（两者不能互相导入）。
 STRUCTURE_PATH = "STRUCTURE.md"
-FileKind = Literal["chapter", "character", "setting", "structure"]
-
-#: 角色按文件列出；其余两份设定路径固定，顺序即界面顺序。
-SETTING_FILES: tuple[tuple[str, str], ...] = (
-    (f"{SETTINGS_DIR}/线索.md", "线索"),
-    (f"{SETTINGS_DIR}/真相.md", "真相"),
-)
-SETTING_PATHS = frozenset(path for path, _ in SETTING_FILES)
+FileKind = Literal["chapter", "structure"]
 
 _ILLEGAL_NAME = re.compile(r'[<>:"|?*\x00-\x1f]')
 _RESERVED_STEMS = frozenset(
@@ -112,7 +87,7 @@ def managed_kind(path: str) -> FileKind | None:
     if path == STRUCTURE_PATH:
         return "structure"
     # "." / ".." / 空段 / 连续分隔符都会让规范化后的 parts 与原串不一致。
-    if len(parts) not in (2, 3) or "/".join(parts) != path:
+    if len(parts) != 2 or "/".join(parts) != path:
         return None
     directory, filename = parsed.parent.as_posix(), parsed.name
     if _ILLEGAL_NAME.search(filename) or filename != filename.strip(" ."):
@@ -120,14 +95,10 @@ def managed_kind(path: str) -> FileKind | None:
     stem = PurePosixPath(filename).stem
     if not stem or stem.split(".")[0].casefold() in _RESERVED_STEMS:
         return None
-    if path in SETTING_PATHS:
-        return "setting"
     if parsed.suffix != ".md":
         return None
     if directory == BODY_DIR:
         return "chapter"
-    if directory == CHARACTERS_DIR:
-        return "character"
     return None
 
 
@@ -171,11 +142,7 @@ def decode_text(data: bytes, *, where: str) -> str:
 
 @dataclass(frozen=True, slots=True)
 class FileView:
-    """一次读取或写入的结果：路径、LF 文本、实际字节指纹。
-
-    ``text`` 是磁盘上的完整文本（人物小传含开头的元信息），``display_text`` 是给人
-    阅读的部分：只对人物小传去掉元信息，其余与 ``text`` 相同。
-    """
+    """一次读取或写入的结果：路径、LF 文本、实际字节指纹。"""
 
     path: str
     text: str
@@ -195,7 +162,6 @@ class FileEntry:
     order: str
     chapter_number: int | None
     chapter_type: ChapterType | None
-    roles: tuple[Role, ...]
     exists: bool
     size: int
     metadata_warnings: tuple[str, ...]
@@ -206,8 +172,6 @@ class Catalog:
     """按用途分组的作品文件目录；可选文档只列已保存的文件。"""
 
     chapters: tuple[FileEntry, ...]
-    characters: tuple[FileEntry, ...]
-    settings: tuple[FileEntry, ...]
     documents: tuple[FileEntry, ...] = ()
 
 
@@ -299,12 +263,10 @@ class Workspace:
     # -- 目录与读取 ---------------------------------------------------------
 
     def catalog(self) -> Catalog:
-        """列出正文、人物、设定和已保存的可选文档。"""
+        """列出正文和已保存的结构文档。"""
         structure = self._structure_entry()
         return Catalog(
-            chapters=self._markdown_entries(BODY_DIR, "chapter"),
-            characters=self._markdown_entries(CHARACTERS_DIR, "character"),
-            settings=self._settings(),
+            chapters=self._chapter_entries(),
             documents=(structure,) if structure.exists else (),
         )
 
@@ -317,7 +279,7 @@ class Workspace:
             text=text,
             digest=digest_bytes(data),
             size=len(data),
-            display_text=_display_text(path, text),
+            display_text=text,
         )
 
     def describe(self, path: str) -> FileEntry:
@@ -326,7 +288,7 @@ class Workspace:
             # 文件尚未建立时，按路径读取仍可返回准确的缺失状态。
             return self._structure_entry()
         catalog = self.catalog()
-        for entry in (*catalog.chapters, *catalog.characters, *catalog.settings):
+        for entry in catalog.chapters:
             if entry.path == path:
                 return entry
         raise WorkspaceError(
@@ -352,7 +314,6 @@ class Workspace:
             order="0",
             chapter_number=None,
             chapter_type=None,
-            roles=(),
             exists=size > 0,
             size=size,
             metadata_warnings=(),
@@ -373,7 +334,7 @@ class Workspace:
         unreadable: list[str] = []
         truncated = False
         catalog = self.catalog()
-        for entry in (*catalog.chapters, *catalog.characters, *catalog.settings):
+        for entry in catalog.chapters:
             if not entry.exists:
                 continue
             try:
@@ -418,17 +379,8 @@ class Workspace:
 
     def check_move_intent(self, source: str, target: str, *, expected_digest: str) -> None:
         """移动的预检：两端都检查，源指纹必须匹配，目标必须不存在。"""
-        self._reject_setting_path(source, "files.move")
-        self._reject_setting_path(target, "files.move")
         if managed_kind(source) == "chapter" and self.chapter_policy is not None:
             self.chapter_policy.require_move(source, target)
-        if managed_kind(source) != managed_kind(target):
-            raise WorkspaceError(
-                code="FILE_KIND_MISMATCH",
-                where="files.move",
-                why="不能把章节和角色小传互相移动",
-                fix="章节保留在正文目录，角色保留在角色小传目录；改内容类型时明确新建文件",
-            )
         self._check_expected(self._target(source), source, expected_digest)
         if self._target(target).exists():
             raise WorkspaceError(
@@ -440,8 +392,7 @@ class Workspace:
             )
 
     def check_delete_intent(self, path: str, *, expected_digest: str) -> None:
-        """删除的预检：固定设定不可删除，指纹必须匹配。"""
-        self._reject_setting_path(path, "files.delete")
+        """删除的预检：核对当前文件指纹。"""
         self._require_chapter_policy(path, allow_unplanned=False)
         self._check_expected(self._target(path), path, expected_digest)
 
@@ -459,7 +410,6 @@ class Workspace:
         self._require_chapter_policy(path, allow_unplanned=allow_unplanned)
         self._check_expected(target, path, expected_digest)
         normalized = normalize_newlines(text)
-        self._reject_invalid_metadata(path, normalized)
         payload = normalized.encode("utf-8")
         _atomic_replace(target, payload, path)
         return FileView(
@@ -467,7 +417,7 @@ class Workspace:
             text=normalized,
             digest=digest_bytes(payload),
             size=len(payload),
-            display_text=_display_text(path, normalized),
+            display_text=normalized,
         )
 
     def create_chapter(
@@ -491,17 +441,15 @@ class Workspace:
             self.chapter_policy.require_write(path)
 
     def move(self, source: str, target: str, *, expected_digest: str) -> FileView:
-        """在同类目录内重命名章节或角色；线索与真相路径固定。"""
-        self._reject_setting_path(source, "files.move")
-        self._reject_setting_path(target, "files.move")
+        """在同一文件类型内移动文件。"""
         src = self._target(source)
         dst = self._target(target)
         if managed_kind(source) != managed_kind(target):
             raise WorkspaceError(
                 code="FILE_KIND_MISMATCH",
                 where="files.move",
-                why="不能把章节和角色小传互相移动",
-                fix="章节保留在正文目录，角色保留在角色小传目录；改内容类型时明确新建文件",
+                why="不能在正文和结构文档之间移动文件",
+                fix="章节保留在正文目录，结构文档保留在作品根目录",
             )
         self._check_expected(src, source, expected_digest)
         if dst.exists():
@@ -525,8 +473,7 @@ class Workspace:
         return self.read(target)
 
     def delete(self, path: str, *, expected_digest: str) -> None:
-        """按指纹删除章节或角色文件；线索与真相不能删除。"""
-        self._reject_setting_path(path, "files.delete")
+        """按指纹删除受管文件。"""
         target = self._target(path)
         self._check_expected(target, path, expected_digest)
         try:
@@ -573,7 +520,7 @@ class Workspace:
                 code="PATH_NOT_MANAGED",
                 where="files.path",
                 why=f"不是作品受管路径：{path}",
-                fix="正文用「正文/文件名.md」，角色用「设定集/角色小传/姓名.md」，其余设定为线索.md、真相.md",
+                fix="使用「正文/文件名.md」或「STRUCTURE.md」",
                 details={"path": path},
             )
         parsed = PurePosixPath(path)
@@ -581,16 +528,6 @@ class Workspace:
         if target.is_symlink():
             raise _escaped(path)
         return target
-
-    def _reject_setting_path(self, path: str, where: str) -> None:
-        if path in SETTING_PATHS:
-            raise WorkspaceError(
-                code="SETTING_PATH_FIXED",
-                where=where,
-                why=f"设定文件不能移动或删除：{path}",
-                fix="线索.md、真相.md 只允许改写；角色小传目录内的角色文件可以改名或删除",
-                details={"path": path},
-            )
 
     # -- 内部：内容 ---------------------------------------------------------
 
@@ -646,22 +583,6 @@ class Workspace:
                 },
             )
 
-    def _reject_invalid_metadata(self, path: str, text: str) -> None:
-        """应用写入不接受新的坏元信息；外部编辑器留下的损坏仍按正文可读。"""
-        if managed_kind(path) != "character":
-            return
-        problems = check_character_metadata(text)
-        if not problems:
-            return
-        raise WorkspaceError(
-            code="CHARACTER_METADATA_INVALID",
-            where=f"files.write:{path}",
-            why="人物小传开头的元信息无法使用：" + "；".join(problems),
-            fix="把开头改成「---」「roles: [suspect, culprit]」「---」三行，身份只用 "
-            "detective、assistant、culprit、suspect、victim；或删掉整段元信息。",
-            details={"path": path, "problems": list(problems)},
-        )
-
     def _current_digest(self, target: Path, path: str) -> str | None:
         try:
             data = target.read_bytes()
@@ -676,14 +597,14 @@ class Workspace:
             ) from exc
         return digest_bytes(data)
 
-    def _markdown_entries(self, directory: str, kind: FileKind) -> tuple[FileEntry, ...]:
-        body = self._directory(directory)
+    def _chapter_entries(self) -> tuple[FileEntry, ...]:
+        body = self._directory(BODY_DIR)
         if not body.is_dir():
             return ()
         rows: list[tuple[str, str, str | None, int]] = []
         for child in sorted(body.iterdir(), key=lambda item: item.name):
-            path = f"{directory}/{child.name}"
-            if managed_kind(path) != kind:
+            path = f"{BODY_DIR}/{child.name}"
+            if managed_kind(path) != "chapter":
                 continue
             try:
                 if not child.is_file() or child.is_symlink():
@@ -698,71 +619,22 @@ class Workspace:
                 # 无法解码仍要列出：作者需要看到文件存在，而不是它凭空消失。
                 text = None
             rows.append((path, child.name, text, size))
-        if kind == "chapter":
-            # 章节整本一起解析：重复书名与重复章序必须跨文件才看得出来。
-            metas = parse_chapters(self.name, [(path, text or "") for path, _, text, _ in rows])
-            return tuple(
-                FileEntry(
-                    path=meta.path,
-                    kind="chapter",
-                    title=meta.title,
-                    display_title=meta.display_title,
-                    order=_file_order(name),
-                    chapter_number=meta.number,
-                    chapter_type=meta.chapter_type,
-                    roles=(),
-                    exists=True,
-                    size=size,
-                    metadata_warnings=meta.warnings + _decode_warning(text),
-                )
-                for meta, (_, name, text, size) in zip(metas, rows, strict=True)
-            )
+        metas = parse_chapters(self.name, [(path, text or "") for path, _, text, _ in rows])
         return tuple(
             FileEntry(
                 path=meta.path,
-                kind="character",
+                kind="chapter",
                 title=meta.title,
-                display_title=meta.title,
-                order="",
-                chapter_number=None,
-                chapter_type=None,
-                roles=meta.roles,
+                display_title=meta.display_title,
+                order=_file_order(name),
+                chapter_number=meta.number,
+                chapter_type=meta.chapter_type,
                 exists=True,
                 size=size,
                 metadata_warnings=meta.warnings + _decode_warning(text),
             )
-            for meta, (_, _, text, size) in zip(
-                (parse_character(path, text or "") for path, _, text, _ in rows),
-                rows,
-                strict=True,
-            )
+            for meta, (_, name, text, size) in zip(metas, rows, strict=True)
         )
-
-    def _settings(self) -> tuple[FileEntry, ...]:
-        entries: list[FileEntry] = []
-        for path, title in SETTING_FILES:
-            target = self._target(path)
-            try:
-                exists = target.is_file() and not target.is_symlink()
-                size = target.stat().st_size if exists else 0
-            except OSError:
-                exists, size = False, 0
-            entries.append(
-                FileEntry(
-                    path=path,
-                    kind="setting",
-                    title=title,
-                    display_title=title,
-                    order="",
-                    chapter_number=None,
-                    chapter_type=None,
-                    roles=(),
-                    exists=exists,
-                    size=size,
-                    metadata_warnings=(),
-                )
-            )
-        return tuple(entries)
 
     def _next_chapter_path(self, title: str) -> str:
         return f"{BODY_DIR}/{max(self._chapter_numbers(), default=0) + 1:04d} {title}.md"
@@ -778,13 +650,6 @@ class Workspace:
             if match and child.suffix == ".md":
                 numbers.append(int(match.group(1)))
         return numbers
-
-
-def _display_text(path: str, text: str) -> str:
-    """给人阅读的正文：人物小传去掉开头元信息，其余文件与磁盘内容一致。"""
-    if managed_kind(path) == "character":
-        return parse_character(path, text).display_text
-    return text
 
 
 def _file_order(filename: str) -> str:

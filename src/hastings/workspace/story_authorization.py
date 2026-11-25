@@ -22,8 +22,10 @@ from hastings.workspace.errors import WorkspaceError
 from hastings.workspace.story_clue_catalog import StoryClueCatalog
 from hastings.workspace.story_context import StoryContextSnapshot
 from hastings.workspace.story_models import (
+    FORMAT_VERSION,
     AcknowledgeAttention,
     AddConstraint,
+    AddInformationMove,
     AddNode,
     AddStage,
     AddThread,
@@ -39,6 +41,7 @@ from hastings.workspace.story_models import (
     RemoveCluePlan,
     RemoveClueRelation,
     RemoveConstraint,
+    RemoveInformationMove,
     RemoveNode,
     RemoveStage,
     RemoveThread,
@@ -51,6 +54,7 @@ from hastings.workspace.story_models import (
     UnbindProse,
     UnsetEventTime,
     UpdateConstraint,
+    UpdateInformationMove,
     UpdateNode,
     UpdateStage,
     UpdateThread,
@@ -434,6 +438,9 @@ def authorize_change(
             why="作者本轮在解释或讨论，没有保存结构变更的授权",
             fix="返回讨论结果；作者明确要求修改时再提交变更",
         )
+    if variant.format_version == FORMAT_VERSION:
+        _authorize_information_changes(variant, frozen, author_text, change)
+        return
     authority = build_authority(
         variant,
         frozen,
@@ -457,6 +464,54 @@ def authorize_change(
     authority = StoryAuthority(authority.variant_id, authority.revision, frozenset(created))
     for operation in change.operations:
         authority.require(operation)
+
+
+def _authorize_information_changes(
+    variant: StoryVariant, frozen: StoryContextSnapshot, author_text: str, change: StoryChangeSet
+) -> None:
+    """候选联合提交只能改作者明确指定的本轮信息变化。"""
+    command = _without_quoted(author_text)
+    wording = _flat(author_text)
+    selected = set(frozen.node_ids)
+    add_requested = re.search(r"(?:^|[，。；、\n])\s*(?:请|并|同时)?\s*(?:新增|增加|补充)", command)
+    edit_requested = re.search(
+        r"(?:^|[，。；、\n])\s*(?:请|并|同时)?\s*"
+        r"(?:修改|调整|改为|把[^，。；、\n]*(?:改为|改成))",
+        command,
+    )
+    remove_requested = re.search(r"(?:^|[，。；、\n])\s*(?:请|并|同时)?\s*(?:删除|移除)", command)
+    for operation in change.operations:
+        permitted = False
+        if isinstance(operation, AddInformationMove):
+            move = operation.move
+            permitted = (
+                move.chapter_id in selected
+                and add_requested is not None
+                and _flat(move.statement) in wording
+            )
+        elif isinstance(operation, (UpdateInformationMove, RemoveInformationMove)):
+            previous = variant.information_moves.get(operation.move_id)
+            if previous is not None and previous.chapter_id in selected:
+                target_named = previous.id in command or _flat(previous.statement) in wording
+                if isinstance(operation, UpdateInformationMove):
+                    move = operation.move
+                    permitted = (
+                        target_named
+                        and edit_requested is not None
+                        and move.chapter_id == previous.chapter_id
+                        and move.thread_id == previous.thread_id
+                        and move.effect == previous.effect
+                        and _flat(move.statement) in wording
+                    )
+                else:
+                    permitted = target_named and remove_requested is not None
+        if not permitted:
+            raise WorkspaceError(
+                code="STORY_AUTHORIZATION_CONFLICT",
+                where="story.update",
+                why="候选没有本轮选中章节内这条信息变化的明确修改授权",
+                fix="选中对应章节，并明确给出要新增、替换或删除的信息变化",
+            )
 
 
 def _explicit(

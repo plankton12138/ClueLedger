@@ -10,7 +10,7 @@ from fastapi import APIRouter, Query
 
 from hastings.library.modules import ModuleLibrary
 from hastings.workspace.source_locations import SourceLocation, resolve_source_location
-from hastings.workspace.state import RecentWorkspaces, conversation_root
+from hastings.workspace.state import RecentWorkspaces, workspace_state_root
 
 
 def create_clue_router(
@@ -24,7 +24,7 @@ def create_clue_router(
     ) -> SourceLocation:
         return resolve_source_location(
             workspaces.workspace(workspace_id),
-            conversation_root(workspaces.root, workspace_id),
+            workspace_state_root(workspaces.root, workspace_id),
             evidence_id,
             as_of_chapter=as_of_chapter,
         )

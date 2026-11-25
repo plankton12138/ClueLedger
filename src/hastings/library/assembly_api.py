@@ -21,13 +21,12 @@ from hastings.library.bindings import AssemblyService
 from hastings.library.changes import ChangeEdit, ChangeOperation, ModuleChangeService
 from hastings.library.derive import derive_workspace
 from hastings.library.ids import new_id
-from hastings.library.imports import import_legacy_materials, read_import_info
 from hastings.library.modules import ModuleLibrary
 from hastings.workspace.errors import WorkspaceError
 from hastings.workspace.git import GitRepo
 from hastings.workspace.locations import default_workspace_root
 from hastings.workspace.module_assembly import Binding, ModuleRef
-from hastings.workspace.state import ConversationStore, RecentWorkspaces, conversation_root
+from hastings.workspace.state import ConversationStore, RecentWorkspaces, workspace_state_root
 
 __all__ = ["create_assembly_router"]
 
@@ -66,11 +65,6 @@ class ModuleUpdateRequest(BaseModel):
     base_revision: str | None = None
     expected_head: str | None = None
     entries: list[EntryPayload]
-    expected_digest: str | None = None
-    request_key: str
-
-
-class ImportLegacyRequest(BaseModel):
     expected_digest: str | None = None
     request_key: str
 
@@ -225,10 +219,6 @@ def create_assembly_router(
             request_key=payload.request_key,
         )
 
-    @router.get("/{workspace_id}/library-imports")
-    def read_imports(workspace_id: str) -> dict[str, object]:
-        return read_import_info(workspaces.workspace(workspace_id))
-
     @router.put("/{workspace_id}/assembly/{binding_id}/content")
     def save_content(
         workspace_id: str, binding_id: str, payload: SaveContentRequest
@@ -240,16 +230,6 @@ def create_assembly_router(
             base_revision=payload.base_revision,
             name=payload.name,
             entries=[entry.model_dump() for entry in payload.entries],
-            expected_digest=payload.expected_digest,
-            request_key=payload.request_key,
-        )
-
-    @router.post("/{workspace_id}/library-imports")
-    def import_legacy(workspace_id: str, payload: ImportLegacyRequest) -> dict[str, object]:
-        require_idle(workspace_id)
-        return import_legacy_materials(
-            library,
-            workspaces.workspace(workspace_id),
             expected_digest=payload.expected_digest,
             request_key=payload.request_key,
         )
@@ -379,7 +359,7 @@ def _append_change_event(
     """HTTP 路径的继续应用与撤销也要留下同一条会话事件；没有对话就只返回结果。"""
     if not conversation_id:
         return
-    store = ConversationStore(conversation_root(workspaces.root, workspace_id))
+    store = ConversationStore(workspace_state_root(workspaces.root, workspace_id))
     store.append(conversation_id, {"type": event_type, **payload})
 
 

@@ -21,29 +21,11 @@ from fastapi import APIRouter, FastAPI, Header, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from hastings.workspace.chapter_index import (
-    ChapterIndexEntry,
-    ChapterIndexRecord,
-    ChapterIndexStore,
-)
-from hastings.workspace.character_states import (
-    CharacterStateStore,
-    build_roster,
-    roster_view,
-)
 from hastings.workspace.clue_context import ClueReferenceInput as ClueReferenceRequest
 from hastings.workspace.clues import ClueStore, build_clues, clues_view
 from hastings.workspace.conversation_usage import context_snapshot, summarize_events
 from hastings.workspace.deletion import delete_workspace_files
 from hastings.workspace.directory_dialog import DirectoryPickerError, pick_directory
-from hastings.workspace.disclosure import (
-    DisclosureState as DisclosureStateRecord,
-)
-from hastings.workspace.disclosure import (
-    DisclosureStore,
-    build_disclosure_state,
-    state_view,
-)
 from hastings.workspace.errors import WorkspaceError, status_for_code
 from hastings.workspace.files import (
     STRUCTURE_PATH,
@@ -72,7 +54,7 @@ from hastings.workspace.state import (
     ConversationUiStore,
     DraftContext,
     WorkspaceBinding,
-    conversation_root,
+    workspace_state_root,
 )
 from hastings.workspace.story_context import StoryRequest
 from hastings.workspace.timeline import TimelineStore, build_timeline, timeline_view
@@ -193,7 +175,6 @@ class FileEntryView(BaseModel):
     order: str
     chapter_number: int | None = None
     chapter_type: Literal["regular", "prologue", "epilogue", "extra"] | None = None
-    roles: list[str] = Field(default_factory=list)
     exists: bool
     size: int
     metadata_warnings: list[str] = Field(default_factory=list)
@@ -201,8 +182,6 @@ class FileEntryView(BaseModel):
 
 class CatalogView(BaseModel):
     chapters: list[FileEntryView]
-    characters: list[FileEntryView]
-    settings: list[FileEntryView]
     documents: list[FileEntryView] = Field(default_factory=list)
 
 
@@ -218,7 +197,6 @@ class FileViewResponse(BaseModel):
     size: int
     chapter_number: int | None = None
     chapter_type: Literal["regular", "prologue", "epilogue", "extra"] | None = None
-    roles: list[str] = Field(default_factory=list)
     metadata_warnings: list[str] = Field(default_factory=list)
 
 
@@ -635,96 +613,6 @@ class ConversationUiPatch(BaseModel):
     draft_clue_references: list[ClueReferenceInput] = Field(default_factory=list, max_length=10)
 
 
-class ChapterIndexEvidenceView(BaseModel):
-    index: int
-    start: int
-    end: int
-    quote: str
-
-
-class ChapterIndexEntryView(BaseModel):
-    kind: Literal["event", "character", "place", "clue"]
-    text: str
-    evidence: list[int] = Field(default_factory=list)
-
-
-class ChapterIndexItemView(BaseModel):
-    """一章的索引：状态由当前磁盘算出，内容来自上次成功发布。"""
-
-    source_path: str
-    source_digest: str
-    recipe_version: int
-    generated_at: str
-    summary: str
-    status: Literal["missing", "valid", "stale", "source_missing", "unavailable"]
-    evidence: list[ChapterIndexEvidenceView] = Field(default_factory=list)
-    events: list[ChapterIndexEntryView] = Field(default_factory=list)
-    characters: list[ChapterIndexEntryView] = Field(default_factory=list)
-    places: list[ChapterIndexEntryView] = Field(default_factory=list)
-    clues: list[ChapterIndexEntryView] = Field(default_factory=list)
-
-
-class ChapterIndexView(BaseModel):
-    items: list[ChapterIndexItemView]
-
-
-class DisclosureFactView(BaseModel):
-    fact: str
-    chapter: int
-    source: Literal["text", "declared"] = "declared"
-
-
-class DisclosureEntityView(BaseModel):
-    path: str
-    name: str
-    surface: str
-    aliases: list[str]
-    roles: list[str]
-    revealed: list[DisclosureFactView]
-    upcoming: list[DisclosureFactView]
-    planned: list[DisclosureFactView]
-    overdue: bool
-    record_status: Literal["valid", "stale", "source_missing"] | None = None
-    verified: int = 0
-    warnings: list[str]
-
-
-class DisclosureConflictView(BaseModel):
-    path: str
-    name: str
-    kind: str
-    label: str
-    detail: str
-
-
-class StateView(BaseModel):
-    domain: Literal["disclosure"]
-    current_chapter: int
-    entities: list[DisclosureEntityView]
-    conflicts: list[DisclosureConflictView]
-
-
-class RosterCharacterView(BaseModel):
-    path: str
-    name: str
-    location: str = ""
-    alive: bool = True
-    stance: str = ""
-    #: 这条状态出自第几章；从没核对过时为 null。
-    chapter: int | None = None
-    #: 距离当前章差几章；0 或 null 表示不落后。
-    lag: int | None = None
-    stale: bool = False
-    warnings: list[str] = Field(default_factory=list)
-
-
-class RosterStateView(BaseModel):
-    domain: Literal["roster"]
-    current_chapter: int
-    characters: list[RosterCharacterView]
-    warnings: list[str] = Field(default_factory=list)
-
-
 class TimelineEntryView(BaseModel):
     chapter: int
     when: str
@@ -789,7 +677,7 @@ class ClueStateView(BaseModel):
 #: 状态层的几种视图靠 ``domain`` 区分；用一个判别联合而不是一个宽松模型，
 #: 免得某个域的字段悄悄串到另一个域。
 StateUnion = Annotated[
-    StateView | RosterStateView | TimelineStateView | ClueStateView | GlossaryStateView,
+    TimelineStateView | ClueStateView | GlossaryStateView,
     Field(discriminator="domain"),
 ]
 
@@ -961,7 +849,7 @@ def create_file_workspace_router(hub: WorkspaceServices) -> APIRouter:
         from hastings.workspace.story_store import StoryStore
         from hastings.workspace.story_sync import build_attention_view
 
-        root = conversation_root(workspaces.root, workspace_id)
+        root = workspace_state_root(workspaces.root, workspace_id)
         workspace = workspaces.workspace(workspace_id)
         variant = StoryStore(root, workspace).read().variant(target.variant_id)
         if variant is None:
@@ -987,7 +875,7 @@ def create_file_workspace_router(hub: WorkspaceServices) -> APIRouter:
         cached = ui_stores.get(workspace_id)
         if cached is not None:
             return cached
-        store = ConversationUiStore(conversation_root(workspaces.root, workspace_id))
+        store = ConversationUiStore(workspace_state_root(workspaces.root, workspace_id))
         ui_stores[workspace_id] = store
         return store
 
@@ -1057,7 +945,7 @@ def create_file_workspace_router(hub: WorkspaceServices) -> APIRouter:
             with activity_lock:
                 delete_workspace_files(
                     Path(binding.path),
-                    conversation_root(workspaces.root, workspace_id),
+                    workspace_state_root(workspaces.root, workspace_id),
                     confirmed_path=body.confirmed_path,
                     protected_roots=protected,
                 )
@@ -1149,8 +1037,6 @@ def create_file_workspace_router(hub: WorkspaceServices) -> APIRouter:
         catalog = workspaces.workspace(workspace_id).catalog()
         return CatalogView(
             chapters=[_entry(entry) for entry in catalog.chapters],
-            characters=[_entry(entry) for entry in catalog.characters],
-            settings=[_entry(entry) for entry in catalog.settings],
             documents=[_entry(entry) for entry in catalog.documents],
         )
 
@@ -1158,7 +1044,8 @@ def create_file_workspace_router(hub: WorkspaceServices) -> APIRouter:
     async def get_reading_position(workspace_id: str) -> ReadingPosition:
         with activity_lock:
             return read_position(
-                workspaces.workspace(workspace_id), conversation_root(workspaces.root, workspace_id)
+                workspaces.workspace(workspace_id),
+                workspace_state_root(workspaces.root, workspace_id),
             )
 
     @router.patch("/{workspace_id}/reading-position", response_model=ReadingPosition)
@@ -1166,7 +1053,7 @@ def create_file_workspace_router(hub: WorkspaceServices) -> APIRouter:
         with activity_lock:
             return save_position(
                 workspaces.workspace(workspace_id),
-                conversation_root(workspaces.root, workspace_id),
+                workspace_state_root(workspaces.root, workspace_id),
                 body,
             )
 
@@ -1203,7 +1090,6 @@ def create_file_workspace_router(hub: WorkspaceServices) -> APIRouter:
             size=view_file.size,
             chapter_number=entry.chapter_number,
             chapter_type=entry.chapter_type,
-            roles=list(entry.roles),
             metadata_warnings=list(entry.metadata_warnings),
         )
 
@@ -1222,46 +1108,22 @@ def create_file_workspace_router(hub: WorkspaceServices) -> APIRouter:
             truncated=result.truncated,
         )
 
-    @router.get("/{workspace_id}/chapter-index", response_model=ChapterIndexView)
-    def chapter_index(
-        workspace_id: str, path: str | None = Query(default=None, min_length=1)
-    ) -> ChapterIndexView:
-        """已发布的索引与当前状态；没有记录的章节由界面按目录标为「未生成」。"""
-        workspace = workspaces.workspace(workspace_id)
-        store = ChapterIndexStore(conversation_root(workspaces.root, workspace_id))
-        records = store.records(workspace)
-        if path is not None:
-            records = tuple(record for record in records if record.source_path == path)
-        return ChapterIndexView(items=[_index_item(record) for record in records])
-
     @router.get("/{workspace_id}/state", response_model=StateUnion)
     def workspace_state(
         workspace_id: str,
-        domain: Literal["disclosure", "roster", "timeline", "clues", "glossary"] = Query(
-            default="disclosure"
-        ),
+        domain: Literal["timeline", "clues", "glossary"] = Query(default="timeline"),
     ) -> StateUnion:
-        """状态层按域返回：身份披露、人物状态、故事时间、线索台账、专有名词。
-
-        每个域分开返回，界面上也分栏显示：作者要能看出「这条是声明」还是「这条是原文核对
-        到的」，混成一份会让计划和事实互相冒充。破坏性冲突单列，不替作者裁决。
-        """
+        """按域返回故事时间、线索台账或专有名词。"""
         workspace = workspaces.workspace(workspace_id)
-        root = conversation_root(workspaces.root, workspace_id)
-        if domain == "roster":
-            roster = roster_view(build_roster(workspace, CharacterStateStore(root)))
-            return RosterStateView(**roster)  # type: ignore[arg-type]
+        root = workspace_state_root(workspaces.root, workspace_id)
         if domain == "timeline":
             timeline = timeline_view(build_timeline(workspace, TimelineStore(root)))
             return TimelineStateView(**timeline)  # type: ignore[arg-type]
         if domain == "clues":
             clues = clues_view(build_clues(workspace, ClueStore(root)))
             return ClueStateView(**clues)  # type: ignore[arg-type]
-        if domain == "glossary":
-            terms = glossary_view(build_glossary(workspace, GlossaryStore(root)))
-            return GlossaryStateView(**terms)  # type: ignore[arg-type]
-        state: DisclosureStateRecord = build_disclosure_state(workspace, DisclosureStore(root))
-        return StateView(**state_view(state))  # type: ignore[arg-type]
+        terms = glossary_view(build_glossary(workspace, GlossaryStore(root)))
+        return GlossaryStateView(**terms)  # type: ignore[arg-type]
 
     @router.get("/{workspace_id}/reviews", response_model=ReviewListView)
     def list_reviews(
@@ -1269,7 +1131,7 @@ def create_file_workspace_router(hub: WorkspaceServices) -> APIRouter:
     ) -> ReviewListView:
         """历史检查报告；过期或源文件已删除的报告只标记状态，不重跑模型。"""
         workspace = workspaces.workspace(workspace_id)
-        store = ReviewStore(conversation_root(workspaces.root, workspace_id))
+        store = ReviewStore(workspace_state_root(workspaces.root, workspace_id))
         return ReviewListView(
             items=[_review_item(report) for report in store.reports(workspace, path=path)]
         )
@@ -1537,17 +1399,6 @@ def create_file_workspace_router(hub: WorkspaceServices) -> APIRouter:
         runner = hub.runner_for(workspace_id)
         return CompactionOperationView(**runner.get(conversation_id, operation_id).as_dict())
 
-    @router.post(
-        "/{workspace_id}/conversations/{conversation_id}/compactions/{operation_id}/stop",
-        response_model=CompactionOperationView,
-    )
-    async def stop_compaction(
-        workspace_id: str, conversation_id: str, operation_id: str
-    ) -> CompactionOperationView:
-        runner = hub.runner_for(workspace_id)
-        operation = await runner.stop(conversation_id, operation_id)
-        return CompactionOperationView(**operation.as_dict())
-
     @router.get(
         "/{workspace_id}/conversations/{conversation_id}/usage",
         response_model=ConversationUsageView,
@@ -1750,31 +1601,6 @@ def _conversation(item: Conversation) -> ConversationView:
     )
 
 
-def _index_item(record: ChapterIndexRecord) -> ChapterIndexItemView:
-    return ChapterIndexItemView(
-        source_path=record.source_path,
-        source_digest=record.source_digest,
-        recipe_version=record.recipe_version,
-        generated_at=record.generated_at,
-        summary=record.summary,
-        status=record.status,
-        evidence=[
-            ChapterIndexEvidenceView(
-                index=item.index, start=item.start, end=item.end, quote=item.quote
-            )
-            for item in record.evidence
-        ],
-        events=[_index_entry(item) for item in record.events],
-        characters=[_index_entry(item) for item in record.characters],
-        places=[_index_entry(item) for item in record.places],
-        clues=[_index_entry(item) for item in record.clues],
-    )
-
-
-def _index_entry(entry: ChapterIndexEntry) -> ChapterIndexEntryView:
-    return ChapterIndexEntryView(kind=entry.kind, text=entry.text, evidence=list(entry.evidence))
-
-
 def _review_item(report: ReviewReport) -> ReviewReportView:
     return ReviewReportView(
         report_id=report.report_id,
@@ -1858,7 +1684,6 @@ def _entry(entry: FileEntry) -> FileEntryView:
         order=entry.order,
         chapter_number=entry.chapter_number,
         chapter_type=entry.chapter_type,
-        roles=list(entry.roles),
         exists=entry.exists,
         size=entry.size,
         metadata_warnings=list(entry.metadata_warnings),

@@ -13,7 +13,7 @@ from hastings.library import ModuleLibrary
 from hastings.server.file_app import create_workspace_app
 from hastings.workspace.deletion import delete_workspace_files
 from hastings.workspace.errors import WorkspaceError
-from hastings.workspace.state import ConversationStore, RecentWorkspaces, conversation_root
+from hastings.workspace.state import ConversationStore, RecentWorkspaces, workspace_state_root
 
 
 def _unconfigured_model() -> object:
@@ -76,7 +76,7 @@ def test_delete_removes_all_owned_files_and_preserves_shared_content(tmp_path: P
     readonly = root / "正文/0001 雨夜.md"
     readonly.write_text("雨夜", encoding="utf-8")
     readonly.chmod(stat.S_IREAD)
-    state = conversation_root(book.root, workspace_id)
+    state = workspace_state_root(book.root, workspace_id)
     ConversationStore(state).create_with_first_turn(
         text="写第一章", request_key="delete-test", turn_id="t1"
     )
@@ -156,7 +156,7 @@ def test_retry_after_state_cleanup_failure(tmp_path: Path, monkeypatch: pytest.M
     client, book, _ = _client(tmp_path)
     root = tmp_path / "作品"
     workspace_id = _create(client, root)
-    state = conversation_root(book.root, workspace_id)
+    state = workspace_state_root(book.root, workspace_id)
     state.mkdir(parents=True)
     (state / "记录.json").write_text("{}", encoding="utf-8")
     conversations = f"/api/file-workspaces/{workspace_id}/conversations"

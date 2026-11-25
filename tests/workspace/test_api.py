@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 from hastings.server.file_app import create_workspace_app
 from hastings.workspace.directory_dialog import DirectoryPickerError
 from hastings.workspace.files import Workspace
-from hastings.workspace.state import ConversationStore, RecentWorkspaces, conversation_root
+from hastings.workspace.state import ConversationStore, RecentWorkspaces, workspace_state_root
 
 
 def _unconfigured_model() -> tuple[object, str]:
@@ -84,7 +84,7 @@ def test_remove_workspace_deletes_files_and_clears_app_state(tmp_path: Path) -> 
     )
     root = tmp_path / "雪山旅馆"
     created = client.post("/api/file-workspaces", json={"path": str(root), "create": True}).json()
-    state_root = conversation_root(book.root, created["id"])
+    state_root = workspace_state_root(book.root, created["id"])
     ConversationStore(state_root).create_with_first_turn(
         text="写第一章", request_key="k1", turn_id="t1"
     )
@@ -139,7 +139,7 @@ def test_rename_workspace_renames_directory_and_migrates_state(tmp_path: Path) -
     created = client.post(
         "/api/file-workspaces", json={"path": str(old_root), "create": True}
     ).json()
-    old_state = conversation_root(book.root, created["id"])
+    old_state = workspace_state_root(book.root, created["id"])
     ConversationStore(old_state).create_with_first_turn(
         text="写第一章", request_key="k1", turn_id="t1"
     )
@@ -159,7 +159,7 @@ def test_rename_workspace_renames_directory_and_migrates_state(tmp_path: Path) -
     assert (new_root / "正文").is_dir()
     assert (new_root / ".git").is_dir()
     # 会话与活动记录迁到新标识下，仍能按新标识读取作品。
-    new_state = conversation_root(book.root, renamed["id"])
+    new_state = workspace_state_root(book.root, renamed["id"])
     assert not old_state.exists()
     assert ConversationStore(new_state).conversations()[0].title == "写第一章"
     assert client.get(f"/api/file-workspaces/{renamed['id']}/files").status_code == 200
@@ -226,19 +226,15 @@ def test_open_missing_directory_returns_not_found(tmp_path: Path) -> None:
     assert set(response.json()["error"]) == {"code", "where", "why", "fix", "details"}
 
 
-def test_files_lists_chapters_characters_and_fixed_settings(tmp_path: Path) -> None:
+def test_files_lists_chapters(tmp_path: Path) -> None:
     client = _client(tmp_path)
     root = tmp_path / "作品"
     workspace_id = _created(client, root)
 
     empty = client.get(f"/api/file-workspaces/{workspace_id}/files").json()
     assert empty["chapters"] == []
-    assert empty["characters"] == []
-    assert [item["path"] for item in empty["settings"]] == [
-        "设定集/线索.md",
-        "设定集/真相.md",
-    ]
-    assert not any(item["exists"] for item in empty["settings"])
+    assert "characters" not in empty
+    assert "settings" not in empty
 
     Workspace.open(root).write(
         "正文/0001 雨夜.md", "# 雨夜\n\n侦探抵达旅馆。\n", expected_digest=None
@@ -283,12 +279,6 @@ def test_files_and_file_share_display_metadata(tmp_path: Path) -> None:
     workspace = Workspace.open(root)
     workspace.write("正文/0001 暴雪来客.md", "# 雪山旅馆\n\n正文。\n", expected_digest=None)
     workspace.write("正文/0003 书房里的脚印.md", "## 第三章 书房里的脚印\n", expected_digest=None)
-    workspace.write(
-        "设定集/角色小传/许衡.md",
-        "---\nroles: [suspect, culprit]\n---\n# 许衡\n\n身份。\n",
-        expected_digest=None,
-    )
-
     listed = client.get(f"/api/file-workspaces/{workspace_id}/files").json()
     chapters = {item["path"]: item for item in listed["chapters"]}
     first = chapters["正文/0001 暴雪来客.md"]
@@ -297,20 +287,12 @@ def test_files_and_file_share_display_metadata(tmp_path: Path) -> None:
     assert first["chapter_type"] == "regular"
     assert first["metadata_warnings"]
     assert chapters["正文/0003 书房里的脚印.md"]["display_title"] == "第三章 书房里的脚印"
-    character = listed["characters"][0]
-    assert character["display_title"] == "许衡"
-    assert character["roles"] == ["suspect", "culprit"]
-
     detail = client.get(
         f"/api/file-workspaces/{workspace_id}/file",
-        params={"path": "设定集/角色小传/许衡.md"},
+        params={"path": first["path"]},
     ).json()
-    assert detail["display_title"] == "许衡"
-    assert detail["roles"] == ["suspect", "culprit"]
-    # 原文保留元信息；稿纸读 display_text，不把 --- 围栏当正文。
-    assert detail["text"].startswith("---")
-    assert detail["display_text"].startswith("# 许衡")
-    assert detail["digest"] == workspace.read("设定集/角色小传/许衡.md").digest
+    assert detail["display_title"] == first["display_title"]
+    assert detail["digest"] == workspace.read(first["path"]).digest
 
 
 def test_read_file_returns_text_digest_and_kind(tmp_path: Path) -> None:
@@ -335,10 +317,8 @@ def test_read_file_returns_text_digest_and_kind(tmp_path: Path) -> None:
     setting = client.get(
         f"/api/file-workspaces/{workspace_id}/file", params={"path": "设定集/真相.md"}
     )
-    assert setting.status_code == 200
-    assert setting.json()["kind"] == "setting"
-    assert setting.json()["title"] == "真相"
-    assert setting.json()["text"] == ""
+    assert setting.status_code == 400
+    assert setting.json()["error"]["code"] == "PATH_NOT_MANAGED"
 
 
 @pytest.mark.parametrize("path", ["../x.md", "/etc/passwd", "正文\\0001.md", "设定集/时间线.md"])
@@ -674,39 +654,6 @@ def test_draft_context_rejects_unmanaged_reference(tmp_path: Path) -> None:
     assert response.json()["error"]["code"] == "CONVERSATION_UI_TARGET_INVALID"
 
 
-def test_state_endpoint_lists_declared_identity(tmp_path: Path) -> None:
-    """身份状态按当前章节返回：已披露、未到章与计划披露分开，冲突单列。"""
-    client = _client(tmp_path)
-    root = tmp_path / "雪山旅馆"
-    workspace_id = _created(client, root)
-    (root / "正文/0001 雨夜.md").write_text("第一章 雨夜\n\n雪。\n", encoding="utf-8")
-    (root / "设定集/角色小传").mkdir(parents=True)
-    (root / "设定集/角色小传/林静.md").write_text(
-        "---\n"
-        "roles: [suspect]\n"
-        "surface: 被害人的主治医师\n"
-        "aliases: [林医生]\n"
-        "revealed: [1:主治医师, 6:与死者有旧怨]\n"
-        "planned: [9:凶手]\n"
-        "---\n\n# 林静\n\n手术灯下站了整夜。\n",
-        encoding="utf-8",
-    )
-
-    body = client.get(f"/api/file-workspaces/{workspace_id}/state").json()
-
-    assert body["domain"] == "disclosure"
-    assert body["current_chapter"] == 1
-    entity = body["entities"][0]
-    assert entity["name"] == "林静"
-    assert entity["surface"] == "被害人的主治医师"
-    assert entity["aliases"] == ["林医生"]
-    assert entity["revealed"] == [{"fact": "主治医师", "chapter": 1, "source": "declared"}]
-    assert entity["record_status"] is None
-    assert entity["verified"] == 0
-    assert entity["upcoming"] == [{"fact": "与死者有旧怨", "chapter": 6, "source": "declared"}]
-    assert entity["planned"] == [{"fact": "凶手", "chapter": 9, "source": "declared"}]
-    assert entity["overdue"] is False
-    assert body["conflicts"] == []
 
 
 def test_state_endpoint_switches_domains(tmp_path: Path) -> None:
@@ -715,28 +662,15 @@ def test_state_endpoint_switches_domains(tmp_path: Path) -> None:
     root = tmp_path / "雪山旅馆"
     workspace_id = _created(client, root)
     (root / "正文/0001 雨夜.md").write_text("第一章 雨夜\n\n雪。\n", encoding="utf-8")
-    (root / "设定集/角色小传").mkdir(parents=True)
-    (root / "设定集/角色小传/林静.md").write_text(
-        "---\nroles: [suspect]\naliases: [林医生]\n---\n\n# 林静\n", encoding="utf-8"
-    )
-
-    roster = client.get(f"/api/file-workspaces/{workspace_id}/state?domain=roster").json()
     timeline = client.get(f"/api/file-workspaces/{workspace_id}/state?domain=timeline").json()
     glossary = client.get(f"/api/file-workspaces/{workspace_id}/state?domain=glossary").json()
-
-    assert roster["domain"] == "roster"
-    assert roster["characters"][0]["name"] == "林静"
-    # 还没有核对记录：位置未知、章节为空，但姓名与存活默认值可用。
-    assert roster["characters"][0]["chapter"] is None
-    assert roster["characters"][0]["alive"] is True
 
     assert timeline["domain"] == "timeline"
     assert timeline["entries"] == []
     assert timeline["missing"] == [1]
 
     assert glossary["domain"] == "glossary"
-    assert glossary["terms"][0]["term"] == "林静"
-    assert glossary["terms"][0]["source"] == "declared"
+    assert glossary["terms"] == []
 
 
 def test_state_endpoint_lists_clue_ledger(tmp_path: Path) -> None:

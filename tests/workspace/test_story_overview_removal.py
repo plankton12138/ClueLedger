@@ -9,7 +9,7 @@ from hastings.server.file_app import create_workspace_app
 from hastings.workspace.errors import WorkspaceError
 from hastings.workspace.files import Workspace
 from hastings.workspace.service import TurnService
-from hastings.workspace.state import ConversationStore, RecentWorkspaces, conversation_root
+from hastings.workspace.state import ConversationStore, RecentWorkspaces, workspace_state_root
 
 
 def no_model() -> None:
@@ -21,7 +21,7 @@ def test_overview_routes_removed_without_deleting_author_files_or_old_data(tmp_p
     source = workspace.write("正文/0001 雨夜.md", "# 雨夜\n\n雨仍未停。", expected_digest=None)
     workspaces = RecentWorkspaces(tmp_path / "app")
     book = workspaces.bind(workspace.root)
-    root = conversation_root(workspaces.root, book.id)
+    root = workspace_state_root(workspaces.root, book.id)
     historical = root / "overview" / "old-result.json"
     historical.parent.mkdir(parents=True)
     historical.write_text('{"historical":true}', encoding="utf-8")

@@ -51,6 +51,7 @@ from hastings.prompts.story import (
 from hastings.workspace.errors import WorkspaceError
 from hastings.workspace.story_clue_catalog import StoryClueCatalog, StoryClueFact
 from hastings.workspace.story_models import (
+    FORMAT_VERSION,
     Constraint,
     StoryNode,
     StoryVariant,
@@ -151,6 +152,7 @@ class StoryContextSnapshot:
     purpose: StoryPurpose = "write"
     reader_cutoff: str | None = None
     structure_readonly: bool = False
+    reader_sources: tuple[tuple[str, str], ...] = ()
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -160,6 +162,7 @@ class StoryContextSnapshot:
             "purpose": self.purpose,
             "reader_cutoff": self.reader_cutoff,
             "structure_readonly": self.structure_readonly,
+            **({"reader_sources": dict(self.reader_sources)} if self.reader_sources else {}),
         }
 
     @classmethod
@@ -170,6 +173,7 @@ class StoryContextSnapshot:
         purpose = str(raw.get("purpose") or "write")
         nodes = raw.get("node_ids") or []
         cutoff = raw.get("reader_cutoff")
+        sources = raw.get("reader_sources")
         return cls(
             variant_id=variant_id,
             revision=str(raw.get("revision") or ""),
@@ -177,6 +181,9 @@ class StoryContextSnapshot:
             purpose=purpose,  # type: ignore[arg-type]
             reader_cutoff=str(cutoff) if cutoff else None,
             structure_readonly=bool(raw.get("structure_readonly", False)),
+            reader_sources=tuple((str(path), str(digest)) for path, digest in sources.items())
+            if isinstance(sources, dict)
+            else (),
         )
 
 
@@ -296,7 +303,9 @@ def freeze_story_context(store: StoryStore, request: StoryRequest) -> StoryConte
             fix="刷新构思后按当前修订重新发起",
             details={"variant_id": variant_id, "revision": variant.revision},
         )
-    missing = [node_id for node_id in request.node_ids if node_id not in variant.nodes]
+    chapter_reader = variant.format_version == FORMAT_VERSION and request.purpose == READER_PURPOSE
+    targets = variant.chapter_plans if variant.format_version == FORMAT_VERSION else variant.nodes
+    missing = [node_id for node_id in request.node_ids if node_id not in targets]
     if missing:
         raise WorkspaceError(
             code="STORY_CONTEXT_INCOMPLETE",
@@ -305,21 +314,27 @@ def freeze_story_context(store: StoryStore, request: StoryRequest) -> StoryConte
             fix="刷新构思后重新选择节点；已删除的节点不能作为这一轮的目标",
             details={"node_id": missing[0]},
         )
+    reader_sources: tuple[tuple[str, str], ...] = ()
     if request.purpose == READER_PURPOSE:
         if not request.reader_cutoff:
             raise WorkspaceError(
                 code="STORY_SCOPE_INVALID",
                 where="story.accept",
                 why="试读没有给出读到哪里的截止位置",
-                fix="在构思里选一个截止节点再发起试读",
+                fix="选择试读截止位置后重新发起",
             )
-        if request.reader_cutoff not in variant.nodes:
+        if request.reader_cutoff not in targets:
             raise WorkspaceError(
                 code="STORY_CONTEXT_INCOMPLETE",
                 where="story.accept",
-                why=f"试读截止节点不在当前方案里：{request.reader_cutoff}",
+                why=f"试读截止位置不在当前方案里：{request.reader_cutoff}",
                 fix="重新选择截止位置",
                 details={"node_id": request.reader_cutoff},
+            )
+        if chapter_reader:
+            reader_sources = tuple(
+                (path, store.read_prose(path, variant.id)[0])
+                for path in _reader_chapter_paths(variant, request.reader_cutoff)
             )
     return StoryContextSnapshot(
         variant_id=variant.id,
@@ -328,6 +343,7 @@ def freeze_story_context(store: StoryStore, request: StoryRequest) -> StoryConte
         purpose=request.purpose,
         reader_cutoff=request.reader_cutoff,
         structure_readonly=request.structure_readonly,
+        reader_sources=reader_sources,
     )
 
 
@@ -505,6 +521,34 @@ def assemble_story_input(
     catalog: StoryClueCatalog | None = None,
 ) -> StoryInput:
     """按任务装配结构内容；必需项装不下时报缺口，不截断。"""
+    if variant.format_version == FORMAT_VERSION:
+        selected = set(frozen.node_ids)
+        chapters = sorted(variant.chapter_plans.values(), key=lambda plan: plan.order)
+        relevant = [chapter for chapter in chapters if not selected or chapter.id in selected]
+        chapter_ids = {chapter.id for chapter in relevant}
+        lines = [
+            f"- {chapter.id}｜{chapter.title or '未命名章节'}｜{chapter.prose_path or '尚无正文'}"
+            for chapter in relevant
+        ]
+        for move in variant.information_moves.values():
+            if move.chapter_id in chapter_ids:
+                lines.append(f"- {move.chapter_id}｜{move.id}｜{move.statement}")
+        section = _section("plan", "\n".join(lines) or "当前方案还没有章节。")
+        size = len(section.render())
+        if capacity is not None and size > capacity:
+            raise WorkspaceError(
+                code="STORY_CONTEXT_INCOMPLETE",
+                where="story.context",
+                why="所选章节的构思超出本轮容量",
+                fix="缩小本轮处理的章节范围",
+                details={"required": size, "capacity": capacity},
+            )
+        return StoryInput(
+            variant_id=variant.id,
+            revision=variant.revision,
+            sections=(section,),
+            coverage={"chapters": [chapter.id for chapter in relevant], "chars": size},
+        )
     catalog = catalog or StoryClueCatalog.from_variant(variant)
     nodes = _selected_nodes(variant, frozen.node_ids)
     if not nodes:
@@ -861,10 +905,63 @@ def scoped_request(frozen: StoryContextSnapshot, node_ids: tuple[str, ...]) -> S
         purpose=frozen.purpose,
         reader_cutoff=frozen.reader_cutoff,
         structure_readonly=frozen.structure_readonly,
+        reader_sources=frozen.reader_sources,
     )
 
 
 # -- 试读 -------------------------------------------------------------------
+
+
+def _reader_chapter_paths(variant: StoryVariant, cutoff: str) -> tuple[str, ...]:
+    chapter = variant.chapter_plans.get(cutoff)
+    if chapter is None:
+        raise WorkspaceError(
+            code="STORY_CONTEXT_INCOMPLETE",
+            where="story.reader",
+            why="试读截止章不在当前方案里",
+            fix="重新选择截止章节",
+        )
+    return tuple(
+        row.prose_path
+        for row in sorted(variant.chapter_plans.values(), key=lambda row: row.order)
+        if row.order <= chapter.order and row.prose_path
+    )
+
+
+def assemble_chapter_reader_input(
+    variant: StoryVariant, frozen: StoryContextSnapshot, store: StoryStore
+) -> StoryInput:
+    """读取当前方案截止章之前的正式正文，核对受理时冻结的来源摘要。"""
+    parts: list[str] = []
+    sources = dict(frozen.reader_sources)
+    for path in _reader_chapter_paths(variant, frozen.reader_cutoff or ""):
+        digest, text = store.read_prose(path, variant.id)
+        if sources.get(path) != digest:
+            raise WorkspaceError(
+                code="STORY_READER_SOURCE_CONFLICT",
+                where="story.reader",
+                why="受理后试读正文发生变化",
+                fix="重新发起试读",
+                details={"path": path},
+            )
+        if digest != "absent" and text.strip():
+            parts.append(text)
+    if not parts:
+        raise WorkspaceError(
+            code="STORY_CONTEXT_INCOMPLETE",
+            where="story.reader",
+            why="截止章之前没有可试读的正文",
+            fix="选择已有正文的截止章节",
+        )
+    published = "\n\n".join(parts)
+    return StoryInput(
+        variant_id=variant.id,
+        revision=variant.revision,
+        sections=(_section("reader_prefix", published),),
+        coverage={"chapters": len(parts), "published_chars": len(published)},
+        reader=True,
+        published=published,
+    )
 
 
 def assemble_reader_input(
@@ -977,9 +1074,20 @@ def assert_reader_isolated(
     ``published`` 由装配给出，只包含截止前经核验的正文；不要用未核验的呈现稿或
     作者侧资料扩大可见范围。
     """
-    ancestors = _ancestors(variant)
-    allowed = {cutoff, *ancestors.get(cutoff, frozenset())}
-    for value in _hidden_strings(variant, allowed, published):
+    if variant.format_version == FORMAT_VERSION:
+        hidden = [
+            value.strip()
+            for value in (
+                *(thread.author_truth or "" for thread in variant.information_threads.values()),
+                *(constraint.text for constraint in variant.constraints.values()),
+            )
+            if len(value.strip()) >= _MIN_FORBIDDEN and value.strip() not in published
+        ]
+    else:
+        ancestors = _ancestors(variant)
+        allowed = {cutoff, *ancestors.get(cutoff, frozenset())}
+        hidden = _hidden_strings(variant, allowed, published)
+    for value in hidden:
         if value in text:
             raise WorkspaceError(
                 code="STORY_READER_LEAK",

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ActivityEvent } from "../../api/activity";
-import { actionCounts, buildActivity, formatDuration, hasLegacyEvents } from "./activityRows";
+import { actionCounts, buildActivity, formatDuration } from "./activityRows";
 
 let sequence = 0;
 
@@ -174,18 +174,7 @@ describe("活动记录投影", () => {
     expect(counts.at(-1)!.count).toBe(2);
   });
 
-  it("旧索引只有摘要时也能给出可读的一行，并标记需要重建", () => {
-    const legacy = {
-      ...ev({ type: "tool_finished", status: "completed", summary: "工具结果 · 读取 正文/0001.md" }),
-      action: "", phase: "", title: "", subject: "", note: "", pair_key: "",
-    } as unknown as ActivityEvent;
-    const bands = buildActivity([legacy]);
-    expect(bands[0]!.rows[0]).toMatchObject({
-      action: "tool", title: "工具结果", subject: "读取 正文/0001.md", phase: "completed",
-    });
-    expect(hasLegacyEvents([legacy])).toBe(true);
-    expect(hasLegacyEvents([ev({})])).toBe(false);
-  });
+
 
   it("耗时按毫秒、秒、分显示", () => {
     expect(formatDuration(120)).toBe("120 毫秒");

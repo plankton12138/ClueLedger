@@ -47,7 +47,7 @@ describe("parseHash", () => {
     });
   });
 
-  it("旧资料页与总览页回落到写作页，不保留兼容页", () => {
+  it("旧资料与总览路径不匹配现有页面", () => {
     for (const hash of [
       "#/workspaces/ws1/materials/story?order=story&chapter=8&entry=abc123",
       "#/workspaces/ws1/materials/clues",
@@ -56,12 +56,9 @@ describe("parseHash", () => {
       "#/workspaces/ws1/materials/reports",
       "#/workspaces/ws1/materials",
     ]) {
-      expect(parseHash(hash)).toEqual({ kind: "writing", workspaceId: "ws1" });
+      expect(parseHash(hash)).toBeNull();
     }
-    expect(parseHash("#/workspaces/book-a/overview?order=story&event=event_1")).toEqual({
-      kind: "writing",
-      workspaceId: "book-a",
-    });
+    expect(parseHash("#/workspaces/book-a/overview?order=story&event=event_1")).toBeNull();
   });
 
   it("仍然拒绝路径穿越与畸形片段", () => {

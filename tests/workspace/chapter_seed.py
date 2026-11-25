@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from hastings.workspace.files import Workspace
-from hastings.workspace.state import conversation_root
+from hastings.workspace.state import workspace_state_root
 from hastings.workspace.story_models import FORMAT_VERSION
 from hastings.workspace.story_store import StoryStore
 from hastings.workspace.writing_actions import create_chapter
@@ -23,7 +23,7 @@ def seed_chapter(
 ) -> dict[str, Any]:
     workspace = Workspace.open(root)
     store = StoryStore(
-        conversation_root(state_root, workspace_id),
+        workspace_state_root(state_root, workspace_id),
         workspace,
         format_version=FORMAT_VERSION,
     )

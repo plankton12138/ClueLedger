@@ -20,7 +20,7 @@ from pathlib import Path
 from hastings.library import ModuleLibrary
 from hastings.library.changes import ChangeEdit, ChangeOperation, ModuleChangeService
 from hastings.workspace.files import Workspace
-from hastings.workspace.state import ConversationStore, conversation_root
+from hastings.workspace.state import ConversationStore, workspace_state_root
 
 workspace_root = Path(sys.argv[1])
 state_root = Path(sys.argv[2])
@@ -30,7 +30,7 @@ module_id = sys.argv[5] if len(sys.argv) > 5 else ""
 revision_id = sys.argv[6] if len(sys.argv) > 6 else ""
 binding_id = sys.argv[7] if len(sys.argv) > 7 else ""
 
-store = ConversationStore(conversation_root(state_root, workspace_id))
+store = ConversationStore(workspace_state_root(state_root, workspace_id))
 turn_id = f"t-e2e-{mode}-{secrets.token_hex(3)}"
 accepted = store.create_with_first_turn(
     text="请整理当前作品的人物与聚集前提。",

@@ -24,12 +24,10 @@ function entryLabel(entry: FileEntry): string {
   return entry.display_title || entry.title || entry.path;
 }
 
-/** 引用选择器只列真实存在、当前可以参考的文件：缺失的固定设定不占位置。 */
+/** 引用选择器只列真实存在、当前可以参考的文件：缺失文件不占位置。 */
 export function referenceGroups(catalog: Catalog): { label: string; entries: FileEntry[] }[] {
   return [
     { label: "正文", entries: catalog.chapters.filter((entry) => entry.exists) },
-    { label: "角色小传", entries: catalog.characters.filter((entry) => entry.exists) },
-    { label: "固定设定", entries: catalog.settings.filter((entry) => entry.exists) },
   ].filter((group) => group.entries.length > 0);
 }
 
@@ -38,7 +36,7 @@ export default function ReferencePicker({ catalog, selected, onToggle, onClear }
   const groups = useMemo(() => referenceGroups(catalog), [catalog]);
   const missingPaths = useMemo(
     () => new Set(
-      [...catalog.chapters, ...catalog.characters, ...catalog.settings]
+      catalog.chapters
         .filter((entry) => !entry.exists)
         .map((entry) => entry.path),
     ),
@@ -46,7 +44,7 @@ export default function ReferencePicker({ catalog, selected, onToggle, onClear }
   );
   const titles = useMemo(() => {
     const map = new Map<string, string>();
-    for (const entry of [...catalog.chapters, ...catalog.characters, ...catalog.settings]) {
+    for (const entry of catalog.chapters) {
       map.set(entry.path, entryLabel(entry));
     }
     return map;

@@ -135,14 +135,6 @@ def test_unknown_catalog_id_is_read_as_custom(tmp_path: Path) -> None:
 # -- 旧配置与空配置 ---------------------------------------------------------
 
 
-def test_legacy_profile_reads_models_from_default_model(tmp_path: Path) -> None:
-    config = load_server_config(_write(tmp_path / "config.yaml", LEGACY))
-
-    profile = config.providers[0]
-    assert profile.models == []
-    assert profile.models_for() == ["deepseek-chat"]
-    assert profile.title == "deepseek"
-    assert config.selection_mode == "auto"
 
 
 def test_empty_provider_list_is_a_valid_saved_state(tmp_path: Path) -> None:
@@ -156,15 +148,6 @@ def test_empty_provider_list_is_a_valid_saved_state(tmp_path: Path) -> None:
     assert load_server_config(path).selection_mode == "none"
 
 
-def test_legacy_active_provider_is_read_as_explicit(tmp_path: Path) -> None:
-    path = _write(
-        tmp_path / "config.yaml",
-        LEGACY + "active_provider: deepseek\nactive_model: deepseek-chat\n",
-    )
-
-    config = load_server_config(path)
-
-    assert config.selection_mode == "explicit"
 
 
 def test_new_fields_round_trip(tmp_path: Path) -> None:

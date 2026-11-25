@@ -20,7 +20,6 @@ import pytest
 
 from hastings.workspace.errors import WorkspaceError
 from hastings.workspace.files import (
-    SETTING_PATHS,
     Workspace,
     digest_bytes,
     is_managed_path,
@@ -53,21 +52,18 @@ def test_create_builds_only_body_directory(tmp_path: Path) -> None:
 
     assert (workspace.root / "正文").is_dir()
     assert not (workspace.root / "设定集").exists()
-    # 新作品不再强制创建线索与真相文件；已有作品里这两份文件仍按原路径读取。
-    for path in SETTING_PATHS:
-        assert not (workspace.root / path).exists()
     # 作品目录里没有数据库或第二份内容清单。
     assert not [item for item in workspace.root.iterdir() if item.suffix in {".db", ".sqlite"}]
 
 
 def test_create_keeps_existing_content(tmp_path: Path) -> None:
     workspace = _workspace(tmp_path)
-    _overwrite(workspace, "设定集/真相.md", "# 真相\n\n凶手是管家。\n")
-    view = workspace.read("设定集/真相.md")
+    _overwrite(workspace, "正文/0001 真相.md", "# 真相\n\n凶手是管家。\n")
+    view = workspace.read("正文/0001 真相.md")
 
     again = Workspace.create(workspace.root)
 
-    assert again.read("设定集/真相.md").digest == view.digest
+    assert again.read("正文/0001 真相.md").digest == view.digest
 
 
 def test_open_plain_directory_writes_nothing(tmp_path: Path) -> None:
@@ -204,11 +200,11 @@ def test_paths_outside_managed_set_are_rejected(path: str, tmp_path: Path) -> No
     assert _code(rejected) == "PATH_NOT_MANAGED"
 
 
-def test_managed_paths_accept_chapters_characters_and_fixed_settings() -> None:
+def test_managed_paths_reject_legacy_settings() -> None:
     assert is_managed_path("正文/0001 雨夜.md")
-    assert is_managed_path("设定集/角色小传/林远.md")
-    assert is_managed_path("设定集/线索.md")
-    assert is_managed_path("设定集/真相.md")
+    assert not is_managed_path("设定集/角色小传/林远.md")
+    assert not is_managed_path("设定集/线索.md")
+    assert not is_managed_path("设定集/真相.md")
 
 
 def test_symlinked_body_directory_is_rejected(tmp_path: Path) -> None:
@@ -302,34 +298,17 @@ def test_move_and_delete_chapter_require_digest(tmp_path: Path) -> None:
     assert not (workspace.root / "正文/0001 雨夜改.md").exists()
 
 
-def test_settings_cannot_be_moved_or_deleted(tmp_path: Path) -> None:
-    workspace = _workspace(tmp_path)
-    _overwrite(workspace, "设定集/线索.md", "# 线索\n\n门口有雪。\n")
-    view = workspace.read("设定集/线索.md")
-
-    with pytest.raises(WorkspaceError) as moved:
-        workspace.move("设定集/线索.md", "正文/0001 线索.md", expected_digest=view.digest)
-    assert _code(moved) == "SETTING_PATH_FIXED"
-
-    with pytest.raises(WorkspaceError) as deleted:
-        workspace.delete("设定集/线索.md", expected_digest=view.digest)
-    assert _code(deleted) == "SETTING_PATH_FIXED"
-
-
-# -- 搜索 -------------------------------------------------------------------
-
-
 def test_search_reports_path_line_and_unreadable_files(tmp_path: Path) -> None:
     workspace = _workspace(tmp_path)
     workspace.write("正文/0001 雨夜.md", "# 雨夜\n\n侦探抵达旅馆。\n", expected_digest=None)
     workspace.write("正文/0002 来信.md", "# 来信\n\nDetective 收到信。\n", expected_digest=None)
-    _overwrite(workspace, "设定集/线索.md", "# 线索\n\n侦探的伞是湿的。\n")
+    _overwrite(workspace, "正文/0004 线索.md", "# 线索\n\n侦探的伞是湿的。\n")
     (workspace.root / "正文/0003 乱码.md").write_bytes(b"\xff\xfe\x00broken")
 
     result = workspace.search("侦探")
     assert [(hit.path, hit.line) for hit in result.hits] == [
         ("正文/0001 雨夜.md", 3),
-        ("设定集/线索.md", 3),
+        ("正文/0004 线索.md", 3),
     ]
     assert result.unreadable == ("正文/0003 乱码.md",)
     assert result.truncated is False

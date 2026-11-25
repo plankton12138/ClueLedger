@@ -20,8 +20,9 @@ from hastings.prompts.tools import (
     SUBMIT_STORY_CANDIDATE_REVIEW_DESCRIPTION,
 )
 from hastings.workspace.atomic_io import atomic_write_json
+from hastings.workspace.chapter_writing import refresh_binding_operations
 from hastings.workspace.errors import WorkspaceError
-from hastings.workspace.files import Workspace, managed_kind, normalize_newlines
+from hastings.workspace.files import Workspace, digest_bytes, managed_kind, normalize_newlines
 from hastings.workspace.story_authorization import authorize_change, validate_model_change
 from hastings.workspace.story_changes import apply_change_set
 from hastings.workspace.story_context import (
@@ -30,6 +31,7 @@ from hastings.workspace.story_context import (
     verify_story_context,
 )
 from hastings.workspace.story_models import (
+    FORMAT_VERSION,
     AddNode,
     BindProse,
     ProseBinding,
@@ -202,9 +204,13 @@ class StoryCandidate:
             raise conflict("当前候选已进入核对")
         if managed_kind(path) != "chapter":
             raise conflict("候选只能修改当前作品的正文文件")
-        digest, original_text = StoryStore(self.state_root, self.workspace)._prose_state(
-            path, self.frozen.variant_id
-        )
+        store = StoryStore(self.state_root, self.workspace)
+        variant = verify_story_context(store, self.frozen)
+        if variant.format_version == FORMAT_VERSION and self.frozen.node_ids:
+            chapter = variant.chapter_for_path(path)
+            if chapter is None or chapter.id not in self.frozen.node_ids:
+                raise conflict("候选正文不在本轮选中的章节范围内")
+        digest, original_text = store.read_prose(path, self.frozen.variant_id)
         if digest != base_digest:
             raise conflict("候选依据的正文版本已经变化")
         original = self.originals.get(path)
@@ -273,7 +279,27 @@ class StoryCandidate:
                 ),
             )
         self.context_text = assemble_story_input(variant, self.frozen).render()
-        review = build_story_review(variant, self.frozen, documents=self.documents)
+        if variant.format_version == FORMAT_VERSION:
+            selected_chapters = {
+                plan.id
+                for plan in variant.chapter_plans.values()
+                if plan.prose_path in self.documents
+            }
+            review = StoryReview(
+                checks=tuple(
+                    StoryCheck(
+                        requirement_id=f"move:{move.id}",
+                        kind="semantic",
+                        text=f"核对本章正文如何呈现这条信息变化：{move.statement}",
+                    )
+                    for move in variant.information_moves.values()
+                    if move.chapter_id in selected_chapters
+                ),
+                findings=(),
+                text="",
+            )
+        else:
+            review = build_story_review(variant, self.frozen, documents=self.documents)
         checks = list(review.checks)
         for index, operation in enumerate(self.operations):
             checks.append(
@@ -473,16 +499,32 @@ class StoryCandidate:
             raise conflict("候选没有通过完整核对，不能提交")
         operations = list(self.operations)
         node_ids = self.frozen.node_ids
-        if (
+        store = StoryStore(self.state_root, self.workspace)
+        variant = verify_story_context(store, self.frozen)
+        if variant.format_version == FORMAT_VERSION:
+            after = (
+                apply_change_set(
+                    variant,
+                    StoryChangeSet(
+                        id=self.id, base_revision=variant.revision, operations=operations
+                    ),
+                )
+                if operations
+                else variant
+            )
+            for path, text in self.documents.items():
+                operations.extend(
+                    refresh_binding_operations(
+                        after, path, text, digest_bytes(text.encode("utf-8"))
+                    )
+                )
+        elif (
             node_ids
             and len(self.documents) == 1
             and not any(
                 isinstance(op, (BindProse, UnbindProse, AddNode, RemoveNode)) for op in operations
             )
         ):
-            variant = StoryStore(self.state_root, self.workspace).require_variant(
-                self.frozen.variant_id
-            )
             path, text = next(iter(self.documents.items()))
             after = (
                 apply_change_set(

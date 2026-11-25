@@ -13,7 +13,7 @@ from typing import Any
 from hastings.workspace.files import Workspace
 from hastings.workspace.materials import ContextSnapshot
 from hastings.workspace.service import TurnInfo, TurnService
-from hastings.workspace.state import ConversationStore, conversation_root
+from hastings.workspace.state import ConversationStore, workspace_state_root
 from hastings.workspace.story_context import StoryRequest
 
 
@@ -23,7 +23,7 @@ class _Provider:
 
 def _service(tmp_path: Path) -> tuple[TurnService, Workspace]:
     workspace = Workspace.create(tmp_path / "雪山旅馆")
-    store = ConversationStore(conversation_root(tmp_path / "state", "w1"))
+    store = ConversationStore(workspace_state_root(tmp_path / "state", "w1"))
 
     def factory() -> Any:
         raise AssertionError("守卫方法不触模型")

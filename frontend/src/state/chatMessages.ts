@@ -540,27 +540,7 @@ export function appendEvent(turns: ChatTurn[], event: WorkspaceEvent): ChatTurn[
       );
     }
     case "assistant_message": {
-      if (!event.message_id) {
-        // 旧记录没有响应标识：单独展示为一条消息，不补造过程。
-        const message: ChatMessage = {
-          id: `legacy:${event.seq}`,
-          blocks: [
-            {
-              ...newBlock(`legacy:${event.seq}:text:0`, "text", 0),
-              text: event.text,
-              completion: "completed",
-            },
-          ],
-          text: event.text,
-          completion: event.completion ?? "completed",
-          stopReason: "",
-          durationMs: null,
-        };
-        return withTurn(turns, event.turn_id, (turn) => ({
-          ...turn,
-          items: [...turn.items, { kind: "message", key: message.id, message }],
-        }));
-      }
+      if (!event.message_id) return turns;
       const messageId = event.message_id;
       return withTurn(turns, event.turn_id, (turn) =>
         withMessage(turn, messageId, (message) => ({
