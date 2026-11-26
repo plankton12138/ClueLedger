@@ -1,5 +1,5 @@
 /**
- * 面板级错误边界（P6 T12，D10）：一个面板崩不拖垮整个应用。
+ * 面板级错误边界：一个面板崩不拖垮整个应用。
  *
  * 用法：<ErrorBoundary label="正文">…</ErrorBoundary>——渲染期异常被捕获后
  * 显示错误卡片（面板名 / 错误摘要 / 一句建议），
@@ -28,7 +28,7 @@ export default class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBo
   }
 
   componentDidCatch(error: Error, info: ErrorInfo): void {
-    // 可观测性：边界兜底不静默——console 记组件栈，供开发者定位（P4 教训：未知不吞）。
+    // 可观测性：边界兜底不静默——console 记组件栈，供开发者定位。
     console.error(`[ErrorBoundary]「${this.props.label}」崩溃`, error, info.componentStack);
   }
 

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 from typing import TYPE_CHECKING, Any
 
 from hastings.workspace.compaction import active_compaction
@@ -69,7 +68,6 @@ class RequestBoundary:
             )
         working = self.project(messages)
         limits = self.snapshot.limits
-        limit = limits.input_limit() if limits else None
         estimate = request_estimate(
             identity=f"{self.snapshot.connection_id}:{self.snapshot.model}",
             system=system,
@@ -79,10 +77,7 @@ class RequestBoundary:
             source_revisions={},
         )
         total = estimate["total_tokens"]
-        # 自动压缩起点按有效输入预算算：模型容量未知时项目上限就是边界。
-        trigger = (
-            math.ceil(limit * self.service.compaction_threshold) if limit is not None else None
-        )
+        trigger = limits.compaction_threshold_tokens if limits else None
         if (
             self.service.auto_compaction
             and not self.attempted

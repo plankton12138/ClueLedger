@@ -22,6 +22,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -79,8 +80,9 @@ def reported_usage(raw: Any) -> ReportedUsage | None:
     if not isinstance(raw, Mapping):
         return None
     fresh = _count(raw.get("input"))
-    cache_read = _count(raw.get("cache_read"))
-    cache_write = _count(raw.get("cache_write"))
+    # 持久化的 Tau WireModel 默认使用 camelCase；旧样例也允许 Python 字段名。
+    cache_read = _count(raw.get("cache_read", raw.get("cacheRead")))
+    cache_write = _count(raw.get("cache_write", raw.get("cacheWrite")))
     output = _count(raw.get("output"))
     input_tokens = _sum_known([fresh, cache_read, cache_write])
 
@@ -90,7 +92,7 @@ def reported_usage(raw: Any) -> ReportedUsage | None:
         return None
 
     # 适配层只填了 input/output 时 total 仍是默认零；用已知部分重算，不留假总量。
-    total = _count(raw.get("total_tokens"))
+    total = _count(raw.get("total_tokens", raw.get("totalTokens")))
     if not total:
         total = _sum_known([input_tokens, output])
 
@@ -124,8 +126,13 @@ class UsageTotals:
     requests_without_usage: int
     requests_in_progress: int
     model_duration_ms: int | None
+    latest_cache_hit_rate: float | None = None
+    session_cache_hit_rate: float | None = None
+    avg_output_tokens_per_second: float | None = None
+    avg_time_to_first_output_ms: float | None = None
+    estimated_cost_usd: float | None = None
 
-    def as_dict(self) -> dict[str, int | None]:
+    def as_dict(self) -> dict[str, int | float | None]:
         """接口形状；字段名与前端 ``UsageTotals`` 一一对应。"""
         return {
             "total_tokens": self.total_tokens,
@@ -137,7 +144,21 @@ class UsageTotals:
             "requests_without_usage": self.requests_without_usage,
             "requests_in_progress": self.requests_in_progress,
             "model_duration_ms": self.model_duration_ms,
+            "latest_cache_hit_rate": self.latest_cache_hit_rate,
+            "session_cache_hit_rate": self.session_cache_hit_rate,
+            "avg_output_tokens_per_second": self.avg_output_tokens_per_second,
+            "avg_time_to_first_output_ms": self.avg_time_to_first_output_ms,
+            "estimated_cost_usd": self.estimated_cost_usd,
         }
+
+
+@dataclass(frozen=True, slots=True)
+class _RequestMetrics:
+    usage: ReportedUsage | None
+    duration_ms: int | None
+    first_output_ms: int | None
+    cache_sample: tuple[int, int] | None  # (cache hits, full input)
+    estimated_cost_usd: float | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,7 +183,7 @@ def summarize_events(events: Sequence[Mapping[str, Any]]) -> UsageSummary:
     被裁剪的记录仍然计入——少一次计数比漏一次消耗更容易误导。
     """
     started: set[str] = set()
-    finished: dict[str, tuple[ReportedUsage | None, int | None]] = {}
+    finished: dict[str, _RequestMetrics] = {}
     diagnostics: list[str] = []
     through_seq = 0
 
@@ -177,10 +198,31 @@ def summarize_events(events: Sequence[Mapping[str, Any]]) -> UsageSummary:
         if kind == "model_request_started":
             started.add(operation)
         elif kind == "model_request_finished":
-            duration = event.get("duration_ms")
-            record = (
-                reported_usage(event.get("usage")),
-                duration if isinstance(duration, int) and not isinstance(duration, bool) else None,
+            raw = event.get("usage")
+            usage = reported_usage(raw)
+            cache_sample = None
+            if (
+                usage is not None
+                and isinstance(raw, Mapping)
+                and _count(raw.get("input")) is not None
+                and usage.input_tokens
+                and usage.cache_read_tokens is not None
+            ):
+                cache_sample = (usage.cache_read_tokens, usage.input_tokens)
+            raw_cost = event.get("estimated_cost_usd")
+            cost = (
+                raw_cost
+                if isinstance(raw_cost, (int, float))
+                and not isinstance(raw_cost, bool)
+                and 0 <= raw_cost < math.inf
+                else None
+            )
+            record = _RequestMetrics(
+                usage,
+                _count(event.get("duration_ms")),
+                _count(event.get("first_output_ms")),
+                cache_sample,
+                cost,
             )
             previous = finished.get(operation)
             if previous is not None:
@@ -190,9 +232,24 @@ def summarize_events(events: Sequence[Mapping[str, Any]]) -> UsageSummary:
                 continue
             finished[operation] = record
 
-    usages = [usage for usage, _duration in finished.values()]
-    known = [usage for usage in usages if usage is not None]
-    durations = [duration for _usage, duration in finished.values() if duration is not None]
+    records = list(finished.values())
+    known = [record.usage for record in records if record.usage is not None]
+    durations = [record.duration_ms for record in records if record.duration_ms is not None]
+    first_outputs = [
+        record.first_output_ms for record in records if record.first_output_ms is not None
+    ]
+    timed_outputs = [
+        (record.usage.output_tokens, record.duration_ms)
+        for record in records
+        if record.duration_ms and record.usage is not None and record.usage.output_tokens
+    ]
+    cache_samples = [record.cache_sample for record in records if record.cache_sample is not None]
+    latest_cache = records[-1].cache_sample if records else None
+    costs = [
+        record.estimated_cost_usd for record in records if record.estimated_cost_usd is not None
+    ]
+    # 部分适配器也会给不支持缓存的请求填 0。与 Tau 一样，只在看到缓存活动后显示。
+    has_cache_activity = any(usage.cache_read_tokens or usage.cache_write_tokens for usage in known)
 
     def total_of(field: str) -> int | None:
         values = [value for usage in known if (value := getattr(usage, field)) is not None]
@@ -206,9 +263,28 @@ def summarize_events(events: Sequence[Mapping[str, Any]]) -> UsageSummary:
             cache_read_tokens=total_of("cache_read_tokens"),
             cache_write_tokens=total_of("cache_write_tokens"),
             finished_requests=len(finished),
-            requests_without_usage=sum(usage is None for usage in usages),
+            requests_without_usage=len(finished) - len(known),
             requests_in_progress=len(started - set(finished)),
             model_duration_ms=sum(durations) if durations else None,
+            latest_cache_hit_rate=(
+                latest_cache[0] / latest_cache[1] if latest_cache and has_cache_activity else None
+            ),
+            session_cache_hit_rate=(
+                sum(hits for hits, _ in cache_samples) / sum(tokens for _, tokens in cache_samples)
+                if cache_samples and has_cache_activity
+                else None
+            ),
+            avg_output_tokens_per_second=(
+                1000
+                * sum(tokens for tokens, _ in timed_outputs)
+                / sum(ms for _, ms in timed_outputs)
+                if timed_outputs
+                else None
+            ),
+            avg_time_to_first_output_ms=(
+                sum(first_outputs) / len(first_outputs) if first_outputs else None
+            ),
+            estimated_cost_usd=math.fsum(costs) if costs and len(costs) == len(records) else None,
         ),
         through_seq=through_seq,
         diagnostics=tuple(diagnostics),
@@ -234,8 +310,9 @@ class ContextSnapshot:
     last_request_input_tokens: int | None
     #: 模型总窗口；未知时为 null，绝不写入项目预算。
     context_window_tokens: int | None
-    #: 有效输入预算：主进度、自动压缩与请求检查共用的那个数。
+    #: 有效输入硬上限与更早的自动压缩触发线，按同一次请求冻结。
     input_limit_tokens: int | None
+    compaction_threshold_tokens: int | None
     #: 项目策略上限；已绑定有效模型时是正整数。
     project_input_limit_tokens: int | None
     #: 由已知模型容量算出的可用输入；模型容量未知时为 null。
@@ -397,6 +474,7 @@ def context_snapshot(
         )
         fingerprint = hashlib.sha256((fingerprint + wire).encode()).hexdigest()
     input_limit = _estimated_int(estimate.get("input_limit_tokens"))
+    compaction_threshold = _estimated_int(estimate.get("compaction_threshold_tokens"))
     snapshot = ContextSnapshot(
         status=status,
         estimated_active_tokens=estimated,
@@ -404,6 +482,7 @@ def context_snapshot(
         last_request_input_tokens=measured if measured is not None else base,
         context_window_tokens=_estimated_int(estimate.get("context_window_tokens")),
         input_limit_tokens=input_limit,
+        compaction_threshold_tokens=compaction_threshold,
         project_input_limit_tokens=_estimated_int(estimate.get("project_input_limit_tokens")),
         model_input_limit_tokens=_estimated_int(estimate.get("model_input_limit_tokens")),
         input_limit_source=str(estimate.get("input_limit_source") or "project"),
@@ -411,7 +490,11 @@ def context_snapshot(
         output_reserve_tokens=_estimated_int(estimate.get("output_reserve_tokens")),
         safety_tokens=_estimated_int(estimate.get("safety_tokens")),
         capacity_source=str(estimate.get("capacity_source") or "unknown"),
-        budget=budget_for_limit(total_tokens=estimated or 0, input_limit=input_limit),
+        budget=budget_for_limit(
+            total_tokens=estimated or 0,
+            input_limit=input_limit,
+            compaction_threshold=compaction_threshold,
+        ),
         instructions_tokens=instructions,
         tools_tokens=tools,
         conversation_tokens=(conversation + added) if conversation is not None else None,
@@ -448,7 +531,9 @@ def _idle_snapshot(snapshot: ContextSnapshot, current: ModelLimits) -> ContextSn
         last_request_input_tokens=snapshot.last_request_input_tokens,
         budget=(
             budget_for_limit(
-                total_tokens=snapshot.estimated_active_tokens, input_limit=current.input_limit()
+                total_tokens=snapshot.estimated_active_tokens,
+                input_limit=current.input_limit(),
+                compaction_threshold=current.compaction_threshold_tokens,
             )
             if snapshot.estimated_active_tokens is not None
             else "unknown"
@@ -469,6 +554,7 @@ def _pending_snapshot(current: ModelLimits | None) -> ContextSnapshot:
         last_request_input_tokens=None,
         context_window_tokens=current.context_window_tokens if current else None,
         input_limit_tokens=current.input_limit() if current else None,
+        compaction_threshold_tokens=current.compaction_threshold_tokens if current else None,
         project_input_limit_tokens=current.project_input_limit_tokens if current else None,
         model_input_limit_tokens=current.model_input_limit_tokens if current else None,
         input_limit_source=current.input_limit_source if current else "project",

@@ -24,6 +24,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from hastings.server.model_limits import WORKER_OUTPUT_TOKENS, ModelLimits
+from hastings.server.model_pricing import TokenPrices, official_token_prices
 from hastings.server.model_thinking import ThinkingLevel, is_deepseek, thinking_levels
 from hastings.server.provider_catalog import ProviderApi
 from tau_agent.messages import AgentMessage
@@ -280,6 +281,7 @@ class ModelSnapshot:
     #: 受理时冻结的容量；只由 ``provider_config.snapshot_for`` 填入，界面显示与实际
     #: 预算共用这一份，避免「显示 8K、实际只允许 4K」。
     limits: ModelLimits | None = None
+    pricing: TokenPrices | None = None
 
     def describe(self) -> dict[str, str]:
         return {
@@ -313,6 +315,12 @@ def snapshot(
         display_name=display_name,
         model=model,
         thinking_level=thinking_level,
+        pricing=(
+            official_token_prices(profile.base_url, model)
+            if credential_resolver is None
+            and getattr(profile, "auth_method", "api_key") == "api_key"
+            else None
+        ),
         provider=build_provider(
             profile,
             worker=worker,

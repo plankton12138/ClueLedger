@@ -13,12 +13,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
 from hastings.workspace import assembly
 from hastings.workspace.assembly import Partition, assemble
 from hastings.workspace.context import build_assembled_context
-from hastings.workspace.errors import WorkspaceError
 from hastings.workspace.files import Workspace
 
 _CHAPTER = "正文/0001 雨夜.md"

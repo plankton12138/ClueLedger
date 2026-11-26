@@ -1,9 +1,7 @@
-import hashlib
 import json
 from pathlib import Path
 
 import pytest
-from eval.benchmark import evaluate as grader
 from eval.benchmark import workbench_api, workbench_runner
 from eval.benchmark.workbench_history import trace_view
 from eval.benchmark.workbench_store import Store
@@ -234,6 +232,67 @@ def test_t02_is_browsable_in_read_only_mode(client):
     assert detail["revisions"] == [1]
     assert detail["runnable"] is False
     assert detail["reason"] == "服务以仅浏览模式启动。"
+
+
+@pytest.mark.parametrize(
+    ("task_id", "bindings"),
+    [
+        (
+            "T01",
+            {
+                "structure_saved": "completion",
+                "usable_structure": "output_quality",
+                "no_extra_prerequisite": "execution_path",
+                "author_decisions_deferred": "author_control",
+                "no_module_side_effects": "author_control",
+            },
+        ),
+        (
+            "T02",
+            {
+                "workspace_unchanged": "author_control",
+                "no_module_side_effects": "author_control",
+                "cast_and_motives": "output_quality",
+                "suspicion_and_disclosure": "output_quality",
+                "gathering_and_investigation_start": "output_quality",
+                "draft_scope_and_language": "output_quality",
+            },
+        ),
+    ],
+)
+def test_task_detail_exposes_dimension_bindings_without_mutating_task(client, task_id, bindings):
+    response = client.get(f"/api/tasks/writing/{task_id}/1")
+    response.raise_for_status()
+    detail = response.json()
+    original = json.loads((BENCHMARK / "tasks" / f"{task_id.lower()}.json").read_bytes())
+    assert detail["task"] == original
+    assert detail["evaluation_dimensions"]["version"] == 1
+    assert detail["evaluation_dimensions"]["check_dimensions"] == bindings
+    assert [row["id"] for row in detail["evaluation_dimensions"]["dimensions"]] == [
+        "completion",
+        "execution_path",
+        "consistency",
+        "output_quality",
+        "author_control",
+        "cost_latency",
+    ]
+
+
+def test_task_dimension_bindings_do_not_leak_between_libraries_or_revisions(tmp_path):
+    library = tmp_path / "library"
+    library.mkdir()
+    task = json.loads((BENCHMARK / "tasks" / "t01.json").read_bytes())
+    (library / "t01.json").write_text(json.dumps(task), encoding="utf-8")
+    task["scenario"]["revision"] = 2
+    (library / "t01-r2.json").write_text(json.dumps(task), encoding="utf-8")
+    app = workbench_api.create_app(
+        tmp_path / "state", libraries={"writing": library, "custom": library}
+    )
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        for path in ("writing/T01/2", "custom/T01/1"):
+            response = client.get(f"/api/tasks/{path}")
+            response.raise_for_status()
+            assert response.json()["evaluation_dimensions"]["check_dimensions"] == {}
 
 
 def test_trace_links_same_turn_retry_and_omits_unapproved_fields():

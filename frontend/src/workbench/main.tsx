@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { IssueDrawer, IssuesView } from "./Issues";
 import { LaunchDrawer } from "./Launch";
 import { RunView, useMergedRuns } from "./Runs";
-import { TaskDrawer } from "./Tasks";
+import { TaskSchemaDialog } from "./Tasks";
 import { type Issue, type Run, type TaskDetail, type TaskKey, type TaskPage, PAGE_SIZE, taskUrl, url, useResource } from "./api";
 import { Card, displayDate, navigate, Notice, stateLabel, taskKey, Verdict } from "./ui";
 import "./workbench.css";
@@ -142,7 +142,7 @@ function Workbench() {
               <button type="button" className="wb-primary" onClick={() => openLaunch(activeTask)}>执行评测</button>
             </div>
             <p className="muted">{scenario.description}</p>
-            <button type="button" className="wb-ghost" onClick={() => setTaskOpen(true)}>查看原话与判据</button>
+            <button type="button" className="wb-ghost" aria-haspopup="dialog" onClick={() => setTaskOpen(true)}>查看 Task Schema</button>
           </section>}
           {recent && <Card title="最近一次评测" actions={<button type="button" onClick={() => openRun(recent)}>查看结果</button>}>
             <div className="wb-run-line">
@@ -155,7 +155,7 @@ function Workbench() {
       </main>
     </div>
     <LaunchDrawer open={Boolean(launch)} selection={launch?.task ?? null} baseline={launch?.baseline} onClose={closeLaunch} />
-    <TaskDrawer open={taskOpen} selection={activeTask} task={taskDetail} onClose={() => setTaskOpen(false)} />
+    <TaskSchemaDialog open={taskOpen} selection={activeTask} task={taskDetail} onClose={() => setTaskOpen(false)} />
     <IssueDrawer open={Boolean(issueOpen)} sourceRunId={issueOpen?.runId} sourceNode={issueOpen?.node}
       onClose={() => setIssueOpen(null)} onSaved={issues.refresh} />
   </div>;

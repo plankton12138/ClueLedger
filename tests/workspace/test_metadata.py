@@ -13,7 +13,6 @@ from pathlib import Path
 
 import pytest
 
-from hastings.workspace.errors import WorkspaceError
 from hastings.workspace.files import Workspace
 from hastings.workspace.metadata import (
     chinese_number,

@@ -20,6 +20,7 @@ from typing import Annotated, Any
 from uuid import uuid4
 
 from eval.benchmark import evaluate as grader
+from eval.benchmark.workbench_dimensions import task_dimensions
 from eval.benchmark.workbench_history import (
     evidence_view,
     trace_view,
@@ -408,6 +409,7 @@ def create_app(
             reason = READ_ONLY_REASON
         return {
             "task": task,
+            "evaluation_dimensions": task_dimensions(ref, task),
             "revisions": book.catalog.revisions(library_id, task_id),
             "runnable": reason is None,
             "reason": reason,

@@ -24,7 +24,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Literal
 
-from hastings.server.model_limits import AUTO_COMPACTION_THRESHOLD, ModelLimits
+from hastings.server.model_limits import ModelLimits
 
 __all__ = [
     "METHOD",
@@ -46,10 +46,6 @@ METHOD = "cjk-aware-v1"
 MESSAGE_OVERHEAD_TOKENS = 4
 #: 每个工具定义的结构开销：名称、描述、参数结构之外的分隔与类型声明。
 TOOL_OVERHEAD_TOKENS = 16
-
-#: 接近预算的比例。到这个程度就不再自动追加资料，避免下一次请求立即溢出。
-#: 与自动压缩起点同一个数：两处各写一份，迟早会出现「提示接近了但不压缩」。
-_NEAR_RATIO = AUTO_COMPACTION_THRESHOLD
 
 BudgetState = Literal["unknown", "ok", "near", "over"]
 
@@ -134,13 +130,15 @@ def estimate_request(
     )
 
 
-def budget_for_limit(*, total_tokens: int, input_limit: int | None) -> BudgetState:
-    """已知输入上限时的预算判断；没有上限就是 ``unknown``。"""
+def budget_for_limit(
+    *, total_tokens: int, input_limit: int | None, compaction_threshold: int | None
+) -> BudgetState:
+    """达到压缩线是 ``near``，超过发送硬上限是 ``over``。"""
     if input_limit is None:
         return "unknown"
     if total_tokens > input_limit:
         return "over"
-    if total_tokens >= input_limit * _NEAR_RATIO:
+    if compaction_threshold is not None and total_tokens >= compaction_threshold:
         return "near"
     return "ok"
 
@@ -151,4 +149,8 @@ def budget_state(*, total_tokens: int, limits: ModelLimits) -> BudgetState:
     边界是有效输入预算，不是模型窗口：模型容量未知时项目上限仍然成立，
     所以这里不再有「无法判断」这一档。
     """
-    return budget_for_limit(total_tokens=total_tokens, input_limit=limits.input_limit())
+    return budget_for_limit(
+        total_tokens=total_tokens,
+        input_limit=limits.input_limit(),
+        compaction_threshold=limits.compaction_threshold_tokens,
+    )

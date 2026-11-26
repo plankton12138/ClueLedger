@@ -453,8 +453,8 @@
     box-shadow: var(--aqua-pressed-shadow), var(--aqua-focus-shadow);
   }
 
-  /* ===== 用量入口（0.9 U3）=====
-     两个低强调入口挤在发送按钮同一行左侧；浮层向上展开，不挡住草稿。
+  /* ===== 用量行 =====
+     入口与发送按钮同一行；浮层向上展开，不挡住草稿。
      正常状态用中性色，接近上限才换提醒色，不靠颜色单独表意。 */
   .chat-usage-entry {
     @apply rounded px-1.5 py-0.5 text-mute;
@@ -613,7 +613,7 @@
     box-shadow: 0 0 0 2px rgba(71, 127, 164, .25);
   }
 
-  /* ===== 稿纸修订模式（v1.2）=====
+  /* ===== 稿纸修订模式=====
      编辑与差异共用纸面；差异按段落纵向展示，段内用删除/新增色区分。 */
   .revision-bar {
     display: flex;
@@ -1108,7 +1108,7 @@
   .writing-layout .toc-group .toc-line:has(.toc-row.on) .toc-add { color: theme("colors.ui.accentHover"); border-color: var(--aqua-selection-border); background: var(--aqua-control-gradient); }
   .writing-layout .toc-add { min-width: 30px; min-height: 38px; }
   .reader-document { display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; }
-  /* ===== 1.0.9 P4 单一写作页 ===== */
+  /* ===== 单一写作页 ===== */
   .writing-navigator { display: flex; width: 100%; flex: 1; min-height: 0; flex-direction: column; }
   .writing-nav-top { flex: none; padding: 10px 8px 0; }
   .writing-structure { display: grid; gap: 2px; padding-bottom: 8px; border-bottom: 1px solid theme("colors.ui.edge"); }

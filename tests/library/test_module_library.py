@@ -14,7 +14,6 @@ import pytest
 from hastings.library import EntryDraft, ModuleLibrary
 from hastings.library.records import parse_entry
 from hastings.workspace.errors import WorkspaceError
-from hastings.workspace.files import Workspace
 from hastings.workspace.materials import MaterialLedger
 
 _KEY = "req-00000001"

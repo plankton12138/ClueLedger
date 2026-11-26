@@ -52,7 +52,7 @@ __all__ = [
 ]
 
 BODY_DIR = "正文"
-#: 结构文档固定位于作品根目录（v1.1 M2）；比一般受管文件少一层目录。
+#: 结构文档固定位于作品根目录；比一般受管文件少一层目录。
 #: 与 ``structure_document.py: STRUCTURE_FILENAME`` 保持一致（两者不能互相导入）。
 STRUCTURE_PATH = "STRUCTURE.md"
 FileKind = Literal["chapter", "structure"]

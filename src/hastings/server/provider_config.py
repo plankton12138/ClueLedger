@@ -145,14 +145,21 @@ class ProviderProfile(BaseModel):
 class ContextPolicy(BaseModel):
     """项目对单次请求输入的预算。
 
-    这是应用策略，不是模型容量：同一个模型，作者可以为了成本与响应时间只开一部分窗口。
-    配置为 null 不表示关闭保护——读取时缺省即默认值，写入时总是落盘，避免「看不见的
-    上限」和「以为没开」两种误解。
+    默认跟随模型容量。旧版本会自动落盘 128,000，单独出现时把它当作未知容量的兜底；
+    其他旧值仍视作显式上限。设 limit_known_models: true 可显式限制为 128,000。
     """
 
     model_config = ConfigDict(extra="forbid")
 
     max_input_tokens: int = DEFAULT_PROJECT_INPUT_TOKENS
+    limit_known_models: bool | None = None
+
+    @property
+    def project_limit(self) -> int | None:
+        configured = self.limit_known_models
+        if configured is None:
+            configured = self.max_input_tokens != DEFAULT_PROJECT_INPUT_TOKENS
+        return self.max_input_tokens if configured else None
 
     @field_validator("max_input_tokens", mode="before")
     @classmethod
@@ -296,8 +303,7 @@ def save_server_config(config: ServerConfig, path: Path) -> Path:
     """
     payload = {
         "providers": [_profile_payload(profile) for profile in config.providers],
-        # 项目预算总是写出来：读者不必从默认值推断当前生效的上限。
-        "context_policy": {"max_input_tokens": config.context_policy.max_input_tokens},
+        "context_policy": config.context_policy.model_dump(exclude_none=True),
         **(
             {
                 "active_provider": config.active_provider,
@@ -509,9 +515,9 @@ class ProviderBook:
         return self._runtime_selection
 
     @property
-    def project_input_limit(self) -> int:
-        """当前生效的项目输入预算；界面与请求检查读同一份。"""
-        return self._config.context_policy.max_input_tokens
+    def project_input_limit(self) -> int | None:
+        """显式项目输入上限；缺省时由模型容量决定。"""
+        return self._config.context_policy.project_limit
 
     def current_limits(self) -> ModelLimits | None:
         """当前选择的容量与预算，只读配置、不构造 provider。
@@ -660,7 +666,7 @@ def snapshot_for(selection: ModelSelection, book: ProviderBook) -> ModelSnapshot
     limits = resolve_model_limits(
         profile,
         selection.model,
-        project_limit=book.config.context_policy.max_input_tokens,
+        project_limit=book.project_input_limit,
     )
     if profile.auth_method == "subscription":
         if profile.subscription is None:

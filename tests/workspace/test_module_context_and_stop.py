@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import time
 from pathlib import Path
 from typing import Any
@@ -11,10 +10,9 @@ from typing import Any
 import pytest
 
 from hastings.server.provider_runtime import ModelSnapshot
-from hastings.workspace.agent import RunContext, build_tools
 from hastings.workspace.context import build_assembled_context, catalog_section
 from hastings.workspace.files import Workspace
-from hastings.workspace.service import TurnService, WriteSession
+from hastings.workspace.service import TurnService
 from hastings.workspace.state import ConversationStore
 from tau_agent.messages import AssistantMessage, TextContent
 from tau_agent.provider_events import AssistantStartEvent, TextDeltaEvent

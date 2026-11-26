@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { Evidence, ReplyPreview, UnifiedTimeline } from "./Artifacts";
-import { PAGE_SIZE, post, request, type Check, type Comparison, type Issue, type RunDetail, type RunPage, type TaskDetail, type TaskKey, runUrl, taskUrl, url, useResource } from "./api";
-import { GraderRule, TaskDrawer } from "./Tasks";
+import { Evidence, evidenceValue, ReplyPreview, UnifiedTimeline } from "./Artifacts";
+import { PAGE_SIZE, post, request, type Check, type Comparison, type Issue, type Rule, type RunDetail, type RunPage, type TaskDetail, type TaskKey, runUrl, taskUrl, url, useResource } from "./api";
+import { GraderRule, TaskSchemaDialog } from "./Tasks";
 import { Card, Data, Notice, Verdict, displayDate, navigate, stateLabel } from "./ui";
 
 type ReviewInput = { verdict: string; reason: string; evidence_refs: string[] };
@@ -139,11 +139,21 @@ export function RunView({ id, issues, onLaunch, onCreateIssue, refreshLists }: {
 
   const report = reportDetail?.report;
   const taskObject = task.data?.task;
-  const codeChecks = (report?.checks ?? []).filter(check => taskObject && Object.prototype.hasOwnProperty.call(taskObject.code_graders, check.check_id));
-  const semanticChecks = (report?.checks ?? []).filter(check =>
+  const checks = report?.checks ?? [];
+  const semanticChecks = checks.filter(check =>
     (taskObject && Object.prototype.hasOwnProperty.call(taskObject.llm_graders, check.check_id))
     || Object.prototype.hasOwnProperty.call(reportDetail?.review_inputs ?? {}, check.check_id));
-  const otherChecks = (report?.checks ?? []).filter(check => !codeChecks.includes(check) && !semanticChecks.includes(check));
+  const dimensions = task.data?.evaluation_dimensions;
+  const bindings = dimensions?.check_dimensions ?? {};
+  const mapped = new Set(dimensions?.dimensions.map(dimension => dimension.id));
+  const checkGroups = Object.keys(bindings).length && dimensions ? [
+    ...dimensions.dimensions.map(({ id: dimension, label }) => ({ label, checks: checks.filter(check => bindings[check.check_id] === dimension) })),
+    { label: "未归类检查", checks: checks.filter(check => !mapped.has(bindings[check.check_id])) },
+  ] : [
+    { label: "确定性检查", checks: checks.filter(check => taskObject && Object.prototype.hasOwnProperty.call(taskObject.code_graders, check.check_id)) },
+    { label: "语义检查", checks: semanticChecks },
+    { label: "其他检查", checks: checks.filter(check => !semanticChecks.includes(check) && !(taskObject && Object.prototype.hasOwnProperty.call(taskObject.code_graders, check.check_id))) },
+  ];
   const incidents = deriveIncidents(detail);
   const linkedIssues = issues.filter(issue => issue.found_run_id === id);
   const pendingReview = !reportVersion && Boolean(detail.evidence_sha256) && Object.keys(detail.review_inputs).length > 0
@@ -191,7 +201,7 @@ export function RunView({ id, issues, onLaunch, onCreateIssue, refreshLists }: {
       {detail.run.task && <section className="wb-check-reason wb-stack" aria-label="任务说明">
         <div className="wb-run-line">
           <strong>任务说明</strong>
-          {taskObject && <button type="button" className="wb-small wb-ghost" onClick={() => setTaskOpen(true)}>查看任务定义</button>}
+          {taskObject && <button type="button" className="wb-small wb-ghost" aria-haspopup="dialog" onClick={() => setTaskOpen(true)}>查看任务定义</button>}
         </div>
         <p>{taskObject?.scenario.description ?? (task.loading ? "正在读取任务说明…" : "暂时无法读取该修订的任务说明。")}</p>
       </section>}
@@ -272,9 +282,8 @@ export function RunView({ id, issues, onLaunch, onCreateIssue, refreshLists }: {
           {!evidence.error && !evidence.loading && <p className="muted">未读取到公开回复。</p>}
         </>)}
       </details>}
-      <CheckGroup title="确定性检查" checks={codeChecks} task={taskObject} />
       {semanticChecks.length > 0 && <>
-        <div className="wb-group-label"><span>语义检查 · 原地人工复核</span>{pendingReview ? <span className="badge" data-verdict="inconclusive">待提交</span> : <span className="badge">{stateLabel(detail.review_status)}</span>}</div>
+        <div className="wb-group-label"><span>{reportVersion ? "语义复核记录" : "语义检查 · 原地人工复核"}</span><span className="badge">{stateLabel(reportDetail?.review_status)}</span></div>
         {readableKeys.length > 0 && <div className="wb-artifact">
           <div className="wb-artifact-tabs">
             <div className="wb-actions">
@@ -282,32 +291,42 @@ export function RunView({ id, issues, onLaunch, onCreateIssue, refreshLists }: {
                 {{ structure_text: "STRUCTURE.md", prose_text: "正文" }[key]}
               </button>)}
             </div>
-            {detail.evidence_sha256 && <span className="muted mono">{detail.evidence_sha256.slice(0, 12)}…</span>}
+            {reportDetail?.evidence_sha256 && <span className="muted mono">{reportDetail.evidence_sha256.slice(0, 12)}…</span>}
           </div>
           <pre className="wb-artifact-body">{String(evidence.data?.[activeArtifact!] ?? "正在读取…")}</pre>
         </div>}
-        <div className="wb-stack">
-          {semanticChecks.map(check => {
-            const input = detail.review_inputs[check.check_id];
-            const editable = pendingReview && input;
-            return <article key={check.check_id} className="wb-check-item">
-              <div className="wb-run-line"><h3>{check.check_id}</h3><Verdict value={check.verdict} /></div>
-              {input && <GraderRule rule={input.rule} />}
-              <div className="wb-check-reason">{check.reason || "理由未记录"}</div>
-              {editable && <div className="wb-review-inline">
-                <label>结论 · {check.check_id}<select value={drafts[check.check_id]?.verdict ?? ""} onChange={e => setDrafts(prev => ({ ...prev, [check.check_id]: { ...prev[check.check_id], verdict: e.target.value } }))}>
-                  <option value="">不修改此项</option><option value="pass">通过</option><option value="fail">不通过</option><option value="unknown">无法判断</option>
-                </select></label>
-                <label>理由 · {check.check_id}<textarea rows={2} value={drafts[check.check_id]?.reason ?? ""} onChange={e => setDrafts(prev => ({ ...prev, [check.check_id]: { ...prev[check.check_id], reason: e.target.value } }))} /></label>
-              </div>}
-            </article>;
-          })}
-        </div>
-        {pendingReview && <div className="wb-actions" style={{ justifyContent: "flex-end" }}>
-          <button type="button" className="wb-primary" disabled={action.busy || !Object.values(drafts).some(draft => draft.verdict && draft.reason?.trim())} onClick={() => void submitReview()}>提交本轮人工复核</button>
-        </div>}
       </>}
-      <CheckGroup title="其他检查" checks={otherChecks} task={taskObject} />
+      {checkGroups.filter(group => group.checks.length > 0).map(group => <section key={group.label} className="wb-stack" aria-label={group.label}>
+        <h3 className="wb-group-label">{group.label}</h3>
+        {group.checks.map(check => {
+          const semantic = semanticChecks.includes(check);
+          const graders = semantic ? taskObject?.llm_graders : taskObject?.code_graders;
+          const grader = graders && Object.prototype.hasOwnProperty.call(graders, check.check_id) ? graders[check.check_id] : undefined;
+          const inputs = reportDetail?.review_inputs;
+          const input = inputs && Object.prototype.hasOwnProperty.call(inputs, check.check_id) ? inputs[check.check_id] : undefined;
+          const rule = semantic ? input?.rule ?? grader?.rule : undefined;
+          const reviewMissing = semantic && check.verdict === "unknown" && check.reason === "Missing human verdict.";
+          const evidenceMissing = check.verdict === "unknown" && !input && Boolean(grader) && !reviewMissing;
+          const role = check.role ?? grader?.role;
+          return <article key={`${check.case_id ?? ""}/${check.step_id ?? ""}/${check.check_id}`} className="wb-check-item">
+            <div className="wb-run-line"><h3>{check.check_id}</h3><Verdict value={reviewMissing ? "pending" : evidenceMissing ? "blocked" : check.verdict} /></div>
+            <p className="muted">{[check.case_id, check.step_id, role === "required" ? "必过" : role === "diagnostic" ? "诊断" : null].filter(Boolean).join(" · ")}</p>
+            {rule && <GraderRule rule={rule} />}
+            <div className="wb-check-reason">{reviewMissing ? "尚未提交该项人工结论。" : check.reason || "理由未记录"}</div>
+            {(check.evidence_refs.length > 0 || Boolean(check.trace_refs?.length)) && <CheckEvidence check={check} evidence={evidence} unbound={Boolean(reportVersion && !reportEvidence)} />}
+            {check.judge && <details><summary>Judge 对照（不作裁决）</summary><Data value={check.judge} /></details>}
+            {pendingReview && input && <div className="wb-review-inline">
+              <label>结论 · {check.check_id}<select value={drafts[check.check_id]?.verdict ?? ""} onChange={e => setDrafts(prev => ({ ...prev, [check.check_id]: { ...prev[check.check_id], verdict: e.target.value } }))}>
+                <option value="">不修改此项</option><option value="pass">通过</option><option value="fail">不通过</option><option value="unknown">无法判断</option>
+              </select></label>
+              <label>理由 · {check.check_id}<textarea rows={2} value={drafts[check.check_id]?.reason ?? ""} onChange={e => setDrafts(prev => ({ ...prev, [check.check_id]: { ...prev[check.check_id], reason: e.target.value } }))} /></label>
+            </div>}
+          </article>;
+        })}
+      </section>)}
+      {pendingReview && semanticChecks.length > 0 && <div className="wb-actions" style={{ justifyContent: "flex-end" }}>
+        <button type="button" className="wb-primary" disabled={action.busy || !Object.values(drafts).some(draft => draft.verdict && draft.reason?.trim())} onClick={() => void submitReview()}>提交本轮人工复核</button>
+      </div>}
       {!report?.checks.length && <p className="muted">此版本没有逐项报告。</p>}
       <details>
         <summary>原始证据快照、历史版本与同轮重判</summary>
@@ -332,24 +351,29 @@ export function RunView({ id, issues, onLaunch, onCreateIssue, refreshLists }: {
       </div>}>
       <UnifiedTimeline detail={detail} onlyIssues={onlyIssues} focusId={focusId} />
     </Card></details>
-    <TaskDrawer open={taskOpen} selection={detail.run.task ?? null} task={task} onClose={() => setTaskOpen(false)} />
+    <TaskSchemaDialog open={taskOpen} selection={detail.run.task ?? null} task={task} onClose={() => setTaskOpen(false)} />
   </>;
 }
 
-function CheckGroup({ title, checks, task }: { title: string; checks: Check[]; task?: TaskDetail["task"] }) {
-  if (!checks.length) return null;
-  return <>
-    <div className="wb-group-label"><span>{title}</span></div>
-    <div className="wb-stack">
-      {checks.map(check => {
-        const grader = task?.code_graders[check.check_id] ?? task?.llm_graders[check.check_id];
-        return <article key={check.check_id} className="wb-check-item">
-          <div className="wb-run-line"><h3>{check.check_id}</h3><Verdict value={check.verdict} /></div>
-          <p className="muted">{[check.case_id, check.step_id, check.role === "required" || grader?.role === "required" ? "必过" : "诊断"].filter(Boolean).join(" · ")}</p>
-          <div className="wb-check-reason">{check.reason || "理由未记录"}</div>
-          {check.judge && <details><summary>Judge 对照（不作裁决）</summary><Data value={check.judge} /></details>}
-        </article>;
-      })}
-    </div>
-  </>;
+function CheckEvidence({ check, evidence, unbound }: {
+  check: Check; evidence: { data?: Rule; loading?: boolean; error?: string }; unbound: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const snapshotRefs = check.evidence_refs.filter(ref => !ref.startsWith("trace/"));
+  const traceRefs = [...new Set([
+    ...(check.trace_refs ?? []),
+    ...check.evidence_refs.filter(ref => ref.startsWith("trace/")).map(ref => ref.slice("trace/".length)),
+  ])];
+  return <details className="wb-check-evidence" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>查看判定证据</summary>
+    {open && <div className="wb-stack">
+      {snapshotRefs.length > 0 && (unbound ? <p className="muted">此历史报告没有绑定可读取的证据版本。</p> : <>
+        <Notice {...evidence} />
+        {!evidence.loading && !evidence.error && snapshotRefs.map(ref => <div key={ref}>
+          <code>{ref}</code><Data value={evidence.data ? evidenceValue(evidence.data, ref) : undefined} />
+        </div>)}
+      </>)}
+      {traceRefs.length > 0 && <p className="muted">运行级 Trace 引用 · {traceRefs.join("、")}（见执行时间线）</p>}
+    </div>}
+  </details>;
 }

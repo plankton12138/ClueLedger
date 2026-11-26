@@ -14,7 +14,15 @@ export type Task = {
   code_graders: Record<string, Grader>;
   llm_graders: Record<string, Grader>;
 };
-export type TaskDetail = { task: Task; revisions: number[]; runnable: boolean; reason?: string };
+export type EvaluationDimensions = {
+  version: number;
+  dimensions: { id: string; label: string }[];
+  check_dimensions: Record<string, string>;
+};
+export type TaskDetail = {
+  task: Task; revisions: number[]; runnable: boolean; reason?: string;
+  evaluation_dimensions?: EvaluationDimensions;
+};
 export type Page<T> = { items: T[]; has_more: boolean };
 export type TaskPage = Page<TaskRow> & { libraries: string[] };
 export type Run = {

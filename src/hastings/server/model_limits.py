@@ -1,4 +1,4 @@
-"""按精确模型解析容量，并与项目输入预算合成一个有效上限（0.9 U1，1.0.2 重写）。
+"""按精确模型解析容量，并与项目输入预算合成一个有效上限。
 
 容量回答的是「这一轮最多能带多少输入」，它必须同时服务于两个地方：界面上的占比，
 和真正发出请求之前的预算检查。两处各算一套，就会出现「界面说还能写、请求被拒」。
@@ -12,8 +12,8 @@
 - **项目预算是应用策略，不是模型事实。** 作者可以为一个能装一百万的模型只开 128K：
   这是成本与响应时间的取舍。项目上限单独记在 ``project_input_limit_tokens``，
   绝不写进 ``context_window_tokens``。
-- **有效上限取两者较小值。** 模型容量完全未知时用项目预算，自动压缩与发送前检查照常执行；
-  已知的模型容量更小时不会被项目预算放大。
+- **有效上限取已知约束的较小值。** 未显式设置项目上限时用模型容量；模型容量与项目
+  上限均未知才使用 128,000 兜底。自动压缩使用比发送硬上限更早的独立触发线。
 - **回复预留对齐实际请求。** 写作用途的回复上限是运行时固定的 4096，预算中的回复预留与它
   保持一致。显示 8K 而实际只允许 4K，会让占比看起来比真实情况宽松。
 - **按精确模型名匹配。** 配置以模型名为键，``deepseek-chat`` 的容量不会顺带给
@@ -35,7 +35,7 @@ from hastings.server.model_catalog import catalog_capacity
 from hastings.server.provider_catalog import ProviderApi
 
 __all__ = [
-    "AUTO_COMPACTION_THRESHOLD",
+    "AUTO_COMPACTION_RESERVE_TOKENS",
     "DEFAULT_PROJECT_INPUT_TOKENS",
     "WORKER_OUTPUT_TOKENS",
     "InputBudget",
@@ -49,15 +49,14 @@ __all__ = [
 #: 写作用途的回复上限；与 provider_runtime 构造 provider 时实际发送的值一致。
 WORKER_OUTPUT_TOKENS = 4_096
 
-#: 项目单次请求的输入上限默认值。这是产品策略选择，不是服务商推荐值或实测结论：
-#: 它主动牺牲超大窗口的一次装载量，换取更小的单次请求与更早的压缩。
+#: 模型没有声明输入容量时的兜底，不限制容量已知的模型。
 DEFAULT_PROJECT_INPUT_TOKENS = 128_000
 
-#: 自动压缩与「接近预算」共用的比例。摘要本身也要预留空间，所以按有效输入预算算。
-AUTO_COMPACTION_THRESHOLD = 0.9
+#: Tau 风格：在窗口（或更严格的显式上限）用满前留出固定余量。
+AUTO_COMPACTION_RESERVE_TOKENS = 16_384
 
 #: 预算规则版本。规则本身变了（例如安全余量的算法）就换一个值，旧估算随之失效。
-_POLICY_RULES = "input-budget-v1"
+_POLICY_RULES = "input-budget-v2"
 
 #: 未配置安全余量时按窗口的 5% 留白，上限与回复预留相同，避免小窗口被余量吃掉太多。
 _SAFETY_SHARE = 20
@@ -118,7 +117,7 @@ class InputBudget:
     两者相同是 ``both``。模型容量完全未知时只能是 ``project``。
     """
 
-    project_limit: int
+    project_limit: int | None
     model_limit: int | None
     effective_limit: int
     source: Literal["project", "model", "both"]
@@ -126,14 +125,16 @@ class InputBudget:
 
 def resolve_input_budget(
     *,
-    project_limit: int,
+    project_limit: int | None,
     window: int | None,
     max_input: int | None,
     output_reserve: int,
     safety: int,
 ) -> InputBudget:
     """纯计算：已知限制算出零或负数即报配置错误，不跳过后退到更大的上限。"""
-    if isinstance(project_limit, bool) or not isinstance(project_limit, int) or project_limit <= 0:
+    if project_limit is not None and (
+        isinstance(project_limit, bool) or not isinstance(project_limit, int) or project_limit <= 0
+    ):
         raise ValueError(
             _policy_invalid("max_input_tokens 必须是正整数", fix="核对项目输入上限后重试")
         )
@@ -151,7 +152,10 @@ def resolve_input_budget(
         ceilings.append(remaining)
     model_limit = min(ceilings) if ceilings else None
     if model_limit is None:
-        return InputBudget(project_limit, None, project_limit, "project")
+        fallback = DEFAULT_PROJECT_INPUT_TOKENS if project_limit is None else project_limit
+        return InputBudget(fallback, None, fallback, "project")
+    if project_limit is None:
+        return InputBudget(None, model_limit, model_limit, "model")
     effective = min(project_limit, model_limit)
     if model_limit == project_limit:
         source: Literal["project", "model", "both"] = "both"
@@ -180,8 +184,8 @@ class ModelLimits:
     #: 实际为本轮回复预留的空间；未知窗口时也给出运行时上限。
     output_reserve_tokens: int
     safety_tokens: int
-    #: 项目策略上限；已绑定有效模型时始终是正整数。
-    project_input_limit_tokens: int
+    #: 显式项目上限；未设置时不限制容量已知的模型。
+    project_input_cap_tokens: int | None
     #: 窗口数字的来源；界面在展开明细时显示它，避免把目录值当成作者填的。
     source: Literal["override", "metadata", "catalog", "unknown"]
     policy_revision: str
@@ -191,12 +195,33 @@ class ModelLimits:
     def budget(self) -> InputBudget:
         """项目上限与模型上限合成后的有效预算。"""
         return resolve_input_budget(
-            project_limit=self.project_input_limit_tokens,
+            project_limit=self.project_input_cap_tokens,
             window=self.context_window_tokens,
             max_input=self.max_input_tokens,
             output_reserve=self.output_reserve_tokens,
             safety=self.safety_tokens,
         )
+
+    @property
+    def project_input_limit_tokens(self) -> int | None:
+        """显式项目上限，或容量未知时生效的兜底。"""
+        return self.budget.project_limit
+
+    @property
+    def compaction_threshold_tokens(self) -> int:
+        """窗口减去固定预留，并尊重更严格的显式输入限制。"""
+        ceilings = [
+            value
+            for value in (
+                self.context_window_tokens,
+                self.max_input_tokens,
+                self.project_input_cap_tokens,
+            )
+            if value is not None
+        ]
+        hard_limit = self.input_limit()
+        base = min(ceilings) if ceilings else hard_limit
+        return min(hard_limit, max(1, base - AUTO_COMPACTION_RESERVE_TOKENS))
 
     @property
     def model_input_limit_tokens(self) -> int | None:
@@ -245,9 +270,9 @@ class LimitProfile(Protocol):
     model_metadata: dict[str, ModelCapacity]
 
 
-def policy_revision(project_limit: int) -> str:
+def policy_revision(project_limit: int | None) -> str:
     """策略版本：项目上限、压缩阈值与预算规则一起压成短标识。"""
-    identity = "|".join([str(project_limit), f"{AUTO_COMPACTION_THRESHOLD:.4f}", _POLICY_RULES])
+    identity = "|".join([str(project_limit), str(AUTO_COMPACTION_RESERVE_TOKENS), _POLICY_RULES])
     return hashlib.sha256(identity.encode("utf-8")).hexdigest()[:12]
 
 
@@ -256,7 +281,7 @@ def resolve_model_limits(
     model: str,
     *,
     output_reserve_tokens: int = WORKER_OUTPUT_TOKENS,
-    project_limit: int = DEFAULT_PROJECT_INPUT_TOKENS,
+    project_limit: int | None = None,
 ) -> ModelLimits:
     """按精确模型名解析容量，再与项目预算合成有效上限。
 
@@ -283,7 +308,7 @@ def resolve_model_limits(
 
     reserve = output_reserve_tokens
     safety = min(_MAX_AUTO_SAFETY, window // _SAFETY_SHARE) if window else 0
-    budget = resolve_input_budget(
+    resolve_input_budget(
         project_limit=project_limit,
         window=window,
         max_input=max_input,
@@ -298,7 +323,7 @@ def resolve_model_limits(
         max_output=max_output,
         reserve=reserve,
         safety=safety,
-        budget=budget,
+        project_limit=project_limit,
         source=source,
     )
 
@@ -312,10 +337,10 @@ def _limits(
     max_output: int | None,
     reserve: int,
     safety: int,
-    budget: InputBudget,
+    project_limit: int | None,
     source: Literal["override", "metadata", "catalog", "unknown"],
 ) -> ModelLimits:
-    revision_of_policy = policy_revision(budget.project_limit)
+    revision_of_policy = policy_revision(project_limit)
     identity = "|".join(
         [
             profile.name,
@@ -326,7 +351,7 @@ def _limits(
             str(max_output),
             str(reserve),
             str(safety),
-            str(budget.project_limit),
+            str(project_limit),
             revision_of_policy,
             source,
         ]
@@ -340,7 +365,7 @@ def _limits(
         max_output_tokens=max_output,
         output_reserve_tokens=reserve,
         safety_tokens=safety,
-        project_input_limit_tokens=budget.project_limit,
+        project_input_cap_tokens=project_limit,
         source=source,
         policy_revision=revision_of_policy,
         revision=hashlib.sha256(identity.encode("utf-8")).hexdigest()[:12],

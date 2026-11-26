@@ -63,7 +63,7 @@ def configured_provider_factory(
                 limits = resolve_model_limits(
                     granted,
                     selection.model,
-                    project_limit=book.config.context_policy.max_input_tokens,
+                    project_limit=book.project_input_limit,
                 )
             except ValueError as exc:
                 raise WorkspaceError(

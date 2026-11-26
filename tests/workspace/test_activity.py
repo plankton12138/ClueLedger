@@ -226,6 +226,56 @@ class Provider:
         )
 
 
+@pytest.mark.parametrize(
+    ("base_url", "expected"),
+    [("https://api.deepseek.com/v1", 0.0002712), ("https://relay.example/v1", None)],
+)
+def test_recorded_usage_prices_official_deepseek_only(
+    tmp_path: Path, base_url: str, expected: float | None
+) -> None:
+    from hastings.server.provider_config import ProviderProfile
+    from hastings.server.provider_runtime import snapshot
+    from tau_agent.messages import Usage
+
+    class UsageProvider(Provider):
+        async def stream_response(self, **kwargs: Any) -> Any:
+            yield AssistantDoneEvent(
+                reason="stop",
+                message=AssistantMessage(
+                    usage=Usage(input=100, cache_read=200, cache_write=0, output=200)
+                ),
+            )
+
+    async def run() -> None:
+        selected = snapshot(
+            ProviderProfile(name="test", base_url=base_url, catalog_id="deepseek", no_auth=True),
+            "deepseek-v4-flash",
+        )
+        try:
+            records: list[tuple[str, dict[str, Any]]] = []
+            wrapped = RecordedProvider(
+                UsageProvider(),
+                ActivityStore(tmp_path),
+                lambda k, p: records.append((k, p)),
+                stage="write",
+                pricing=selected.pricing,
+            )
+            async for _ in wrapped.stream_response(
+                model=selected.model, system="", messages=[], tools=[]
+            ):
+                pass
+            assert records[-1][1]["first_output_ms"] is None
+            cost = records[-1][1]["estimated_cost_usd"]
+            if expected is None:
+                assert cost is None
+            else:
+                assert cost == pytest.approx(expected)
+        finally:
+            await selected.aclose()
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("capture", [False, True])
 def test_actual_model_input_capture_is_optional_and_matches_request(
     tmp_path: Path, capture: bool
@@ -833,18 +883,19 @@ def test_request_record_carries_estimate_and_capacity(tmp_path: Path, window: in
             + estimate["message_tokens"]
             + estimate["protocol_tokens"]
         )
-        assert estimate["project_input_limit_tokens"] == DEFAULT_PROJECT_INPUT_TOKENS
         assert estimate["policy_revision"]
         if window is None:
             # 模型容量未知，但项目预算仍然给出边界；预算状态不再停在 unknown。
             assert estimate["context_window_tokens"] is None
             assert estimate["model_input_limit_tokens"] is None
+            assert estimate["project_input_limit_tokens"] == DEFAULT_PROJECT_INPUT_TOKENS
             assert estimate["input_limit_tokens"] == DEFAULT_PROJECT_INPUT_TOKENS
             assert estimate["input_limit_source"] == "project"
             assert estimate["budget"] in {"ok", "near", "over"}
         else:
             assert estimate["budget"] in {"ok", "near", "over"}
             assert estimate["context_window_tokens"] == window
+            assert estimate["project_input_limit_tokens"] is None
             assert estimate["input_limit_tokens"] is not None
             assert estimate["model_input_limit_tokens"] is not None
 

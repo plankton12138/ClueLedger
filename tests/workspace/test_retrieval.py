@@ -16,7 +16,6 @@ from hastings.library.bindings import AssemblyService
 from hastings.workspace.errors import WorkspaceError
 from hastings.workspace.evidence import ObservedEvidence
 from hastings.workspace.files import Workspace
-from hastings.workspace.materials import SourceRef
 from hastings.workspace.module_assembly import Assembly, AssemblyStore
 from hastings.workspace.retrieval import (
     MaterialQuery,

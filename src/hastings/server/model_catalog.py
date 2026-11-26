@@ -38,12 +38,17 @@ class CatalogEntry:
 #:
 #: 每条数字都注明来源与核对日期。价格页用「1M / 384K」表达规模，目录取接口
 #: 示例里的精确整数；输出上限是模型能力，不代表本项目要请求这么长的回复。
+_DEEPSEEK_FLASH = CatalogEntry(1_048_576, max_output_tokens=393_216)
+
 CATALOG: dict[str, dict[str, CatalogEntry]] = {
     "deepseek": {
         "deepseek-chat": CatalogEntry(131_072, max_output_tokens=8_192),
         "deepseek-reasoner": CatalogEntry(131_072, max_output_tokens=65_536),
         # https://api-docs.deepseek.com/zh-cn/api/list-models/  核对日期 2026-10-30
-        "deepseek-flash": CatalogEntry(1_048_576, max_output_tokens=393_216),
+        "deepseek-flash": _DEEPSEEK_FLASH,
+        # 官方明确说明旧 ID 也由同一个 Flash 提供服务：https://api-docs.deepseek.com/quick_start/pricing
+        "deepseek-v4-flash": _DEEPSEEK_FLASH,
+        "deepseek-v4-flash-vision-exp": _DEEPSEEK_FLASH,
         "deepseek-v4-pro": CatalogEntry(1_048_576, max_output_tokens=393_216),
     },
     "openai": {

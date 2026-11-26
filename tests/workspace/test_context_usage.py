@@ -154,5 +154,6 @@ def test_budget_near_limit_warns_before_it_is_full() -> None:
     limit = limits.input_limit()
     assert limit is not None
 
-    assert budget_state(total_tokens=int(limit * 0.95), limits=limits) == "near"
-    assert budget_state(total_tokens=int(limit * 0.5), limits=limits) == "ok"
+    assert budget_state(total_tokens=47_615, limits=limits) == "ok"
+    assert budget_state(total_tokens=47_616, limits=limits) == "near"
+    assert budget_state(total_tokens=limit, limits=limits) == "near"

@@ -52,6 +52,7 @@ def test_unconfigured_model_reports_unknown_window_without_guessing() -> None:
     assert limits.max_input_tokens is None
     assert limits.model_input_limit_tokens is None
     assert limits.input_limit() == DEFAULT_PROJECT_INPUT_TOKENS
+    assert limits.compaction_threshold_tokens == 111_616
     assert limits.input_limit_source == "project"
     assert limits.source == "unknown"
     # 回复预留与运行时实际请求上限一致，未知窗口时也不假装成 8K。
@@ -136,12 +137,19 @@ def test_catalog_does_not_apply_to_custom_relay_or_sibling_models() -> None:
 
 def test_official_deepseek_models_get_capacity_from_catalog() -> None:
     """官方模型没有已存元数据时也能从目录拿到窗口与输出上限（A02）。"""
-    for model in ("deepseek-flash", "deepseek-v4-pro"):
+    models = (
+        "deepseek-flash",
+        "deepseek-v4-flash",
+        "deepseek-v4-flash-vision-exp",
+        "deepseek-v4-pro",
+    )
+    for model in models:
         limits = resolve_model_limits(profile(catalog_id="deepseek"), model)
 
         assert limits.source == "catalog"
         assert limits.context_window_tokens == 1_048_576
         assert limits.max_output_tokens == 393_216
+        assert limits.compaction_threshold_tokens == 1_032_192
 
 
 def test_small_window_is_not_enlarged_by_project_budget() -> None:
@@ -168,13 +176,26 @@ def test_known_input_limit_without_window_keeps_window_unknown() -> None:
     assert limits.input_limit_source == "model"
 
 
+def test_million_token_window_uses_tau_threshold_without_default_project_cap() -> None:
+    limits = resolve_model_limits(
+        profile(metadata={"m": ModelCapacity(context_window_tokens=1_000_000)}), "m"
+    )
+    assert limits.compaction_threshold_tokens == 983_616
+    assert limits.input_limit() == 991_808
+    assert limits.project_input_limit_tokens is None
+    assert limits.input_limit_source == "model"
+
+
 def test_project_budget_binds_when_model_capacity_is_larger() -> None:
-    """模型能装一百万，项目只开 128K：有效上限是项目值，窗口仍是模型值。"""
-    limits = resolve_model_limits(profile(catalog_id="deepseek"), "deepseek-flash")
+    """模型能装一百万，显式项目上限仍生效，模型窗口不变。"""
+    limits = resolve_model_limits(
+        profile(catalog_id="deepseek"), "deepseek-flash", project_limit=64_000
+    )
 
     assert limits.context_window_tokens == 1_048_576
-    assert limits.project_input_limit_tokens == DEFAULT_PROJECT_INPUT_TOKENS
-    assert limits.input_limit() == DEFAULT_PROJECT_INPUT_TOKENS
+    assert limits.project_input_limit_tokens == 64_000
+    assert limits.input_limit() == 64_000
+    assert limits.compaction_threshold_tokens == 47_616
     assert limits.input_limit_source == "project"
 
 
@@ -370,6 +391,19 @@ def test_default_policy_is_written_explicitly(tmp_path) -> None:
     save_server_config(load_server_config(path), path)
 
     assert "max_input_tokens: 128000" in path.read_text(encoding="utf-8")
+
+
+def test_legacy_default_project_budget_only_caps_when_explicitly_enabled(tmp_path) -> None:
+    path = tmp_path / "config.yaml"
+    legacy_default = LEGACY + "context_policy:\n  max_input_tokens: 128000\n"
+    path.write_text(legacy_default, encoding="utf-8")
+    assert load_server_config(path).context_policy.project_limit is None
+
+    path.write_text(legacy_default + "  limit_known_models: true\n", encoding="utf-8")
+    explicit = load_server_config(path)
+    assert explicit.context_policy.project_limit == 128_000
+    save_server_config(explicit, path)
+    assert load_server_config(path).context_policy.project_limit == 128_000
 
 
 WITH_REPORTED = """providers:

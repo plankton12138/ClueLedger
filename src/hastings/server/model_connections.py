@@ -339,7 +339,7 @@ class ModelConnectionService:
     ) -> ProbeResult:
         profile, _ = await self._fresh_probe_profile(draft, connection_id)
         # 连接测试也是生成请求：预算取当前磁盘配置里的项目上限，不另立一套。
-        project_limit = self._book_config().context_policy.max_input_tokens
+        project_limit = self._book_config().context_policy.project_limit
         if kind == "tool":
             return await run_tool_probe(
                 profile,

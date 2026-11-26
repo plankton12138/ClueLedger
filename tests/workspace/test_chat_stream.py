@@ -479,7 +479,11 @@ def test_same_tool_called_twice_is_paired_by_call_id(
                 _done(
                     [
                         ToolCall(id="c1", name="read_file", arguments={"path": CHAPTER}),
-                        ToolCall(id="c2", name="read_file", arguments={"path": "正文/0003 脚印.md"}),
+                        ToolCall(
+                            id="c2",
+                            name="read_file",
+                            arguments={"path": "正文/0003 脚印.md"},
+                        ),
                     ],
                     reason="toolUse",
                     stop_reason="toolUse",
@@ -497,7 +501,10 @@ def test_same_tool_called_twice_is_paired_by_call_id(
     finished = _of_type(events, "tool_finished")
     assert [event["tool_call_id"] for event in started] == ["c1", "c2"]
     assert [event["tool_call_id"] for event in finished] == ["c1", "c2"]
-    assert [event["args"]["path"] for event in finished] == ["正文/0001 雨夜.md", "正文/0003 脚印.md"]
+    assert [event["args"]["path"] for event in finished] == [
+        "正文/0001 雨夜.md",
+        "正文/0003 脚印.md",
+    ]
     assert all(event["duration_ms"] >= 0 for event in finished)
 
 

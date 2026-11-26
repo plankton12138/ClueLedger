@@ -91,7 +91,7 @@ class CreativeCandidate(BaseModel):
     request_key: str = ""
     created_at: str
     updated_at: str
-    #: 写后自查三层（v1.1 M5）：候选生成时解析；缺失按 SELF_CHECK_MISSING_CONFLICT 失败。
+    #: 写后自查三层：候选生成时解析；缺失按 SELF_CHECK_MISSING_CONFLICT 失败。
     self_check: dict[str, object] | None = None
 
 

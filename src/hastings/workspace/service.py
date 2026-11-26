@@ -700,7 +700,6 @@ class TurnService:
         self.operations = operations or OperationStore(store.root)
         self.compactions: CompactionRunner | None = None
         self.auto_compaction = True
-        self.compaction_threshold = 0.9
 
     def _record_activity(self, info: TurnInfo, kind: str, payload: dict[str, Any]) -> None:
         summary = payload.get("stage") == "compaction"
@@ -2192,6 +2191,7 @@ class TurnService:
             stage="compaction",
             identity=f"{snapshot.connection_id}:{snapshot.model}",
             limits=snapshot.limits,
+            pricing=snapshot.pricing,
         )
         final = ""
         generation = self.operations.read(operation_id).generation if operation_id else 0
@@ -2825,6 +2825,7 @@ class TurnService:
                     stage="reader",
                     identity=f"{snapshot.connection_id}:{snapshot.model}",
                     limits=snapshot.limits,
+                    pricing=snapshot.pricing,
                     enforce_budget=True,
                 ),
                 model=snapshot.model,
@@ -3095,6 +3096,7 @@ class TurnService:
                         # 装配摘要参与估算指纹，资料变了旧估算就失效。
                         identity=f"{snapshot.connection_id}:{snapshot.model}",
                         limits=snapshot.limits,
+                        pricing=snapshot.pricing,
                         source_revisions=(
                             {"assembly": info.assembly_digest} if info.assembly_digest else {}
                         ),
@@ -3444,6 +3446,7 @@ class TurnService:
                         stage=f"candidate_{kind}",
                         identity=f"{snapshot.connection_id}:{snapshot.model}",
                         limits=snapshot.limits,
+                        pricing=snapshot.pricing,
                         enforce_budget=True,
                     ),
                     model=snapshot.model,
@@ -3661,6 +3664,7 @@ class TurnService:
                     stage="review",
                     identity=f"{snapshot.connection_id}:{snapshot.model}",
                     limits=snapshot.limits,
+                    pricing=snapshot.pricing,
                     keep_recent_tokens=_keep_recent_tokens(
                         snapshot.limits.input_limit() if snapshot.limits else None
                     ),

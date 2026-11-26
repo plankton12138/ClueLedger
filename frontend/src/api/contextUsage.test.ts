@@ -23,7 +23,6 @@ import {
   modelInputNote,
   modelWindowNote,
   usageDisplayState,
-  usageLabel,
 } from "./contextUsage";
 
 function totals(overrides: Partial<UsageTotals> = {}): UsageTotals {
@@ -37,6 +36,11 @@ function totals(overrides: Partial<UsageTotals> = {}): UsageTotals {
     requests_without_usage: 0,
     requests_in_progress: 0,
     model_duration_ms: null,
+    estimated_cost_usd: null,
+    latest_cache_hit_rate: null,
+    session_cache_hit_rate: null,
+    avg_output_tokens_per_second: null,
+    avg_time_to_first_output_ms: null,
     ...overrides,
   };
 }
@@ -104,7 +108,7 @@ describe("fetchConversationUsage", () => {
         fingerprint: "f",
         limits_revision: "r",
       },
-      policy: { auto_compaction: true, threshold: 0.9 },
+      policy: { auto_compaction: true, threshold_tokens: 114_688 },
       diagnostics: [],
       revision: "r1",
     };
@@ -191,32 +195,6 @@ describe("用量文案", () => {
     expect(contextLabel(null)).toBe("上下文 待计算");
   });
 
-  it("累计区分零、未知、部分与完整", () => {
-    const base: UsageTotals = {
-      total_tokens: null,
-      input_tokens: null,
-      output_tokens: null,
-      cache_read_tokens: null,
-      cache_write_tokens: null,
-      finished_requests: 0,
-      requests_without_usage: 0,
-      requests_in_progress: 0,
-      model_duration_ms: null,
-    };
-
-    expect(usageLabel(base)).toBe("累计 0");
-    expect(usageLabel({ ...base, requests_in_progress: 1 })).toBe("累计 统计中");
-    expect(usageLabel({ ...base, finished_requests: 2, requests_without_usage: 2 })).toBe(
-      "累计 未知",
-    );
-    expect(
-      usageLabel({ ...base, total_tokens: 42_000, finished_requests: 3, requests_without_usage: 1 }),
-    ).toBe("累计 4.2 万（部分未统计）");
-    expect(usageLabel({ ...base, total_tokens: 42_000, finished_requests: 3 })).toBe(
-      "累计 4.2 万",
-    );
-  });
-
   it("构成固定三项，缺值留空", () => {
     const items = breakdown(context({ tools_tokens: null }));
 
@@ -268,14 +246,15 @@ describe("用量文案", () => {
     expect(capacitySourceLabel("something-else")).toBe("未知");
   });
 
-  it("自动压缩触发点按有效输入预算计算", () => {
-    const policy: CompactionPolicy = { auto_compaction: true, threshold: 0.9 };
-
-    expect(autoCompactionNote(context(), policy)).toBe(
-      "达到 110,592 tokens（有效输入预算的 90%）时自动压缩",
-    );
-    expect(autoCompactionNote(context({ input_limit_tokens: null }), policy)).toBeNull();
-    expect(autoCompactionNote(context(), { auto_compaction: false, threshold: 0.9 })).toBe(
+  it("主进度使用后端返回的自动压缩触发点，不把它混同输入硬上限", () => {
+    const policy: CompactionPolicy = { auto_compaction: true, threshold_tokens: 983_616 };
+    const large = context({ estimated_active_tokens: 491_808, input_limit_tokens: 991_808 });
+    expect(contextAmount(large, policy)).toBe("≈491,808 / 983,616 tokens");
+    expect(contextLabel(large, policy)).toBe("上下文 50%");
+    expect(autoCompactionNote(large, policy)).toBe("达到 983,616 tokens 时自动压缩");
+    expect(autoCompactionNote(large, { ...policy, threshold_tokens: null })).toBeNull();
+    expect(contextAmount(large, { ...policy, auto_compaction: false })).toBe("≈491,808 / 991,808 tokens");
+    expect(autoCompactionNote(large, { ...policy, auto_compaction: false })).toBe(
       "自动压缩已关闭",
     );
   });

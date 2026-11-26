@@ -140,6 +140,32 @@ def test_usage_adds_up_across_requests(tmp_path: Path) -> None:
     assert usage["model_duration_ms"] == 1800
 
 
+def test_usage_reports_token_weighted_performance_and_latest_cache(tmp_path: Path) -> None:
+    client, store, workspace_id, conversation_id = _setup(tmp_path)
+    for operation, duration, first, output, fresh, cached in (
+        ("op1", 1_000, 200, 100, 100, 0),
+        ("op2", 3_000, 600, 600, 100, 300),
+    ):
+        store.append(
+            conversation_id,
+            {
+                "type": "model_request_finished",
+                "operation_id": operation,
+                "stage": "write",
+                "usage": {"input": fresh, "output": output, "cache_read": cached},
+                "duration_ms": duration,
+                "first_output_ms": first,
+            },
+        )
+    usage = client.get(
+        f"/api/file-workspaces/{workspace_id}/conversations/{conversation_id}/usage"
+    ).json()["usage"]
+    assert usage["latest_cache_hit_rate"] == 0.75
+    assert usage["session_cache_hit_rate"] == 0.6
+    assert usage["avg_output_tokens_per_second"] == 175
+    assert usage["avg_time_to_first_output_ms"] == 400
+
+
 def test_partial_usage_keeps_known_total(tmp_path: Path) -> None:
     client, store, workspace_id, conversation_id = _setup(tmp_path)
     _request(store, conversation_id, operation="op1", usage={"input": 100, "output": 20})
@@ -152,6 +178,23 @@ def test_partial_usage_keeps_known_total(tmp_path: Path) -> None:
     assert usage["finished_requests"] == 2
     assert usage["requests_without_usage"] == 1
     assert usage["total_tokens"] == 120
+
+
+def test_usage_does_not_show_partial_cost_as_session_cost(tmp_path: Path) -> None:
+    client, store, workspace_id, conversation_id = _setup(tmp_path)
+    url = f"/api/file-workspaces/{workspace_id}/conversations/{conversation_id}/usage"
+    for operation, estimated_cost in (("op1", 0.0003), ("op2", 0.0007), ("op3", None)):
+        store.append(
+            conversation_id,
+            {
+                "type": "model_request_finished",
+                "operation_id": operation,
+                "usage": {"input": 1000, "output": 100},
+                "estimated_cost_usd": estimated_cost,
+            },
+        )
+        expected = {"op1": 0.0003, "op2": 0.001, "op3": None}[operation]
+        assert client.get(url).json()["usage"]["estimated_cost_usd"] == expected
 
 
 def test_reading_usage_does_not_append_events(tmp_path: Path) -> None:
@@ -192,7 +235,7 @@ def test_usage_reports_context_state(tmp_path: Path) -> None:
     assert pending["project_input_limit_tokens"] is None
     assert pending["model_identity"] == ""
     # 自动整理策略随视图返回，界面据此说明「什么时候需要整理」。
-    assert payload["policy"] == {"auto_compaction": True, "threshold": 0.9}
+    assert payload["policy"] == {"auto_compaction": True, "threshold_tokens": None}
 
     store.append_batch(
         conversation_id,
@@ -251,19 +294,21 @@ def test_pending_context_shows_current_budget_without_an_estimate(tmp_path: Path
     client, store, workspace_id, conversation_id = _setup(tmp_path, limits_factory=_current_limits)
     before = len(store.events(conversation_id))
 
-    context = client.get(
+    payload = client.get(
         f"/api/file-workspaces/{workspace_id}/conversations/{conversation_id}/usage"
-    ).json()["context"]
+    ).json()
+    context = payload["context"]
 
     assert context["status"] == "pending"
     # 缺估算不等于零占用：没有数值，也不给百分比。
     assert context["estimated_active_tokens"] is None
     assert context["budget"] == "unknown"
-    assert context["input_limit_tokens"] == 128_000
-    assert context["project_input_limit_tokens"] == 128_000
+    assert payload["policy"] == {"auto_compaction": True, "threshold_tokens": 1_032_192}
+    assert context["input_limit_tokens"] == 1_040_384
+    assert context["project_input_limit_tokens"] is None
     assert context["model_input_limit_tokens"] == 1_048_576 - 4096 - 4096
     assert context["context_window_tokens"] == 1_048_576
-    assert context["input_limit_source"] == "project"
+    assert context["input_limit_source"] == "model"
     assert context["capacity_source"] == "catalog"
     assert context["model_identity"] == "deepseek:deepseek-flash"
     assert context["policy_revision"]
@@ -319,7 +364,9 @@ def test_idle_usage_resolves_capacity_without_another_model_request(tmp_path: Pa
     assert context["status"] == "ready"
     assert context["estimated_active_tokens"] == 20331
     assert context["context_window_tokens"] == 1_048_576
-    assert context["project_input_limit_tokens"] == context["input_limit_tokens"] == 128_000
+    assert context["project_input_limit_tokens"] is None
+    assert context["input_limit_tokens"] == 1_040_384
+    assert payload["policy"]["threshold_tokens"] == 1_032_192
     assert context["capacity_source"] == "catalog"
     assert context["safety_tokens"] == 4096
     assert context["budget"] == "ok"

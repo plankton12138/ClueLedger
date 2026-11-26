@@ -12,6 +12,16 @@ const task = (revision: number) => ({
   llm_graders: {},
 });
 
+const dimensions = {
+  version: 1,
+  dimensions: [
+    { id: "completion", label: "任务完成与稳定性" },
+    { id: "output_quality", label: "输出质量" },
+    { id: "author_control", label: "作者控制与授权" },
+    { id: "consistency", label: "执行与事实一致性" },
+  ],
+  check_dimensions: { saved: "completion", draft_usable: "output_quality", usable: "output_quality" },
+};
 const initial = { run_id: "first", kind: "task", task: key, title: "首次运行", started_at: "2026-11-21T00:12:00Z", execution_status: "failed", verdict: "invalid" };
 const baseline = { ...initial, run_id: "baseline", title: "有效基线", started_at: "2026-11-21T00:15:00Z", execution_status: "completed", verdict: "inconclusive" };
 const noTime = { run_id: "old", kind: "regression", title: "无开始时间的旧档", execution_status: "unknown" };
@@ -23,26 +33,72 @@ const runDetail = {
 };
 const traceEvent = { span_id: "write", parent_span_id: null, kind: "tool_call", name: "首次写入", start_offset_ms: 0, duration_ms: 10, point: false, status: "failed", summary: "格式门槛拦截", start_event_id: "event-first", finish_event_id: null, started_at: null, finished_at: null, error_code: "FORMAT", usage: null, retry_of_span_id: null };
 
-test("左栏平铺场景并在抽屉中查看原话与判据", async ({ page }) => {
+test("任务定义并排展示三块 Schema、前置与通过条件，窄屏按顺序堆叠", async ({ page }) => {
+  const definition = {
+    ...task(2), schema_version: 1,
+    scenario: { ...task(2).scenario, environment: { entrypoint: "workspace_chat", model: "online" } },
+    code_graders: { saved: { ...task(2).code_graders.saved, rule: {
+      type: "workspace_diff", required: { "STRUCTURE.md": "created" }, allow_other_changes: false,
+    } } },
+    llm_graders: { draft_usable: {
+      checkpoint: { case: "main", step: "first" }, role: "diagnostic", evidence: ["assistant_reply"],
+      rule: { criterion: "草稿可供审阅", pass_examples: ["明确交代人物关系"], fail_examples: ["只有人物名单"] },
+    } },
+  };
+  await page.setViewportSize({ width: 1360, height: 850 });
   await page.route("**/api/**", async route => {
+    expect(route.request().method()).toBe("GET");
     const url = new URL(route.request().url());
     if (url.pathname === "/api/tasks") {
       return route.fulfill({ json: { items: [entry], libraries: ["writing"], has_more: false } });
     }
-    if (url.pathname.startsWith("/api/tasks/writing/T01/")) {
-      const revision = Number(url.pathname.split("/").pop());
-      return route.fulfill({ json: { task: task(revision), revisions: [1, 2], runnable: false, reason: "任务未启用" } });
+    if (url.pathname === "/api/tasks/writing/T01/2") {
+      return route.fulfill({ json: { task: definition, evaluation_dimensions: dimensions, revisions: [1, 2], runnable: false, reason: "任务未启用" } });
     }
-    if (url.pathname === "/api/issues") return route.fulfill({ json: { items: [] } });
-    if (url.pathname === "/api/runs") return route.fulfill({ json: { items: [], has_more: false } });
     return route.fulfill({ json: { items: [], has_more: false } });
   });
   await page.goto("/workbench.html");
   await expect(page.getByRole("button", { name: /隔离测试任务/ })).toBeVisible();
-  await page.getByRole("button", { name: "查看原话与判据" }).click();
-  await expect(page.getByRole("dialog", { name: /场景定义与判据/ })).toContainText("作者输入 r2");
-  await expect(page.getByText("不可运行 · 任务未启用")).toBeVisible();
-  await page.getByRole("button", { name: "完成" }).click();
+  const open = page.getByRole("button", { name: "查看 Task Schema", exact: true });
+  await open.click();
+  const dialog = page.getByRole("dialog", { name: "T01 r2 · 场景定义与判据" });
+  const environment = dialog.getByRole("region", { name: "运行前置" });
+  await expect(environment).toContainText("隔离作品、会话与模块库");
+  await expect(environment).toContainText("在线模型");
+  await expect(dialog.getByText("不可运行 · 任务未启用")).toBeVisible();
+  const scene = dialog.getByRole("region", { name: /场景实例与输入/ });
+  const code = dialog.getByRole("region", { name: /确定性 Code Grader/ });
+  const rubric = dialog.getByRole("region", { name: /LLM Grader/ });
+  await expect(scene).toContainText("作者输入 r2");
+  await scene.getByText("隔离初态与焦点", { exact: true }).click();
+  await expect(scene.getByText(/work_home/)).toBeVisible();
+  await expect(code).toContainText("STRUCTURE.md");
+  await expect(code).toContainText("不允许其他文件改动");
+  await expect(code.getByText("必过", { exact: true })).toBeVisible();
+  await expect(rubric).toContainText("草稿可供审阅");
+  await expect(rubric.getByText("诊断", { exact: true })).toBeVisible();
+  await expect(rubric.getByText("输出质量", { exact: true })).toBeVisible();
+  const coverage = dialog.getByRole("region", { name: "判据覆盖维度" });
+  await expect(coverage).toContainText("输出质量 · 已覆盖");
+  await expect(coverage).toContainText("执行与事实一致性 · 未覆盖");
+  await rubric.getByText("通过示例", { exact: true }).click();
+  await expect(rubric.getByText(/明确交代人物关系/)).toBeVisible();
+  await expect(dialog.getByText("全部必过检查通过，Task 才判定成功。")).toBeVisible();
+  const boxes = (await Promise.all([scene.boundingBox(), code.boundingBox(), rubric.boundingBox()])).map(box => box!);
+  expect(boxes.map(box => box.y)).toEqual([boxes[0].y, boxes[0].y, boxes[0].y]);
+  expect(boxes[0].x).toBeLessThan(boxes[1].x);
+  expect(boxes[1].x).toBeLessThan(boxes[2].x);
+  await dialog.getByText("查看完整 Task JSON", { exact: true }).click();
+  expect(JSON.parse((await dialog.getByRole("region", { name: "Task JSON" }).locator("pre").textContent())!)).toEqual(definition);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const narrow = (await Promise.all([scene.boundingBox(), code.boundingBox(), rubric.boundingBox()])).map(box => box!);
+  expect(narrow.map(box => box.x)).toEqual([narrow[0].x, narrow[0].x, narrow[0].x]);
+  expect(narrow[0].y).toBeLessThan(narrow[1].y);
+  expect(narrow[1].y).toBeLessThan(narrow[2].y);
+  expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(open).toBeFocused();
   await page.getByRole("button", { name: "执行评测" }).click();
   await expect(page.getByRole("dialog", { name: /执行评测/ })).toBeVisible();
   await expect(page.getByRole("button", { name: "重新预检" })).toBeDisabled();
@@ -67,7 +123,7 @@ test("运行记录可展开公开回复、预览 Markdown 并查看证据与 Tra
         const taskId = url.searchParams.get("task_id");
         return route.fulfill({ json: { items: timing === "started" ? [baseline, initial] : timing === "unknown" && !taskId ? [noTime] : [], has_more: false } });
       }
-      case "/api/tasks/writing/T01/2": return route.fulfill({ json: { task: task(2), revisions: [2], runnable: false } });
+      case "/api/tasks/writing/T01/2": return route.fulfill({ json: { task: task(2), evaluation_dimensions: { ...dimensions, check_dimensions: { saved: "completion" } }, revisions: [2], runnable: false } });
       case "/api/runs/baseline": return route.fulfill({ json: url.searchParams.get("report_version") === "r1" ? { ...runDetail, report: null, evidence_version: "original" } : runDetail });
       case "/api/runs/baseline/evidence": return route.fulfill({ json: url.searchParams.get("version") === "original"
         ? { workspace_before: {}, assistant_reply: "## 历史回复" }
@@ -87,8 +143,17 @@ test("运行记录可展开公开回复、预览 Markdown 并查看证据与 Tra
   await expect(taskDescription).toContainText("验证新作品");
   await taskDescription.getByRole("button", { name: "查看任务定义" }).click();
   const taskDefinition = page.getByRole("dialog", { name: "T01 r2 · 场景定义与判据" });
-  await expect(taskDefinition).toContainText("作者输入 r2");
-  await taskDefinition.getByRole("button", { name: "完成" }).click();
+  await expect(taskDefinition.getByRole("region", { name: /场景实例与输入/ })).toContainText("作者输入 r2");
+  await expect(taskDefinition.getByRole("region", { name: /确定性 Code Grader/ })).toContainText("saved");
+  await expect(taskDefinition.getByRole("region", { name: /LLM Grader/ })).toContainText("没有此类检查");
+  await taskDefinition.getByRole("button", { name: "关闭" }).click();
+  await expect(taskDescription.getByRole("button", { name: "查看任务定义" })).toBeFocused();
+  const completion = page.getByRole("region", { name: "任务完成与稳定性", exact: true });
+  await expect(completion.getByRole("heading", { name: "saved" })).toBeVisible();
+  await expect(completion.getByText("首次快照缺失")).toBeVisible();
+  await completion.getByText("查看判定证据", { exact: true }).click();
+  await expect(completion.getByText("archived-hash", { exact: true })).toBeVisible();
+  await completion.getByText("查看判定证据", { exact: true }).click();
   const publicReply = page.getByText("公开回复", { exact: true });
   await expect(page.getByRole("heading", { name: "人物草稿" })).toBeHidden();
   await publicReply.click();
@@ -231,7 +296,7 @@ test("复核绑定证据，拒绝过期标注后读回新报告", async ({ page 
   const before = {
     ...runDetail, evidence_sha256: "old-digest",
     review_inputs: { usable: { rule: { criterion: "检查已保存稿件" }, evidence_refs: ["structure_text"] } },
-    report: { verdict: "inconclusive", checks: [{ check_id: "usable", verdict: "unknown", reason: "待复核", evidence_refs: ["structure_text"] }] },
+    report: { verdict: "inconclusive", checks: [{ check_id: "usable", verdict: "unknown", reason: "Missing human verdict.", evidence_refs: ["structure_text"] }] },
   };
   await page.route("**/api/**", async route => {
     const { pathname } = new URL(route.request().url());
@@ -256,12 +321,14 @@ test("复核绑定证据，拒绝过期标注后读回新报告", async ({ page 
     if (pathname === "/api/tasks") return route.fulfill({ json: { items: [entry], libraries: ["writing"], has_more: false } });
     if (pathname === "/api/issues") return route.fulfill({ json: { items: [] } });
     if (pathname === "/api/runs") return route.fulfill({ json: { items: [baseline], default_run_id: "baseline", has_more: false } });
-    if (pathname === "/api/tasks/writing/T01/2") return route.fulfill({ json: { task: { ...task(2), llm_graders: { usable: { checkpoint: { case: "main", step: "first" }, role: "required", evidence: ["structure_text"], rule: { criterion: "检查已保存稿件" } } } }, revisions: [2], runnable: true } });
+    if (pathname === "/api/tasks/writing/T01/2") return route.fulfill({ json: { task: { ...task(2), llm_graders: { usable: { checkpoint: { case: "main", step: "first" }, role: "required", evidence: ["structure_text"], rule: { criterion: "检查已保存稿件" } } } }, evaluation_dimensions: { ...dimensions, check_dimensions: { usable: "output_quality" } }, revisions: [2], runnable: true } });
     if (pathname === "/api/runs/baseline/trace") return route.fulfill({ json: { events: [], details: {} } });
     return route.fulfill({ json: { items: [], has_more: false } });
   });
   await page.goto("/workbench.html?run_id=baseline");
-  await expect(page.getByText("检查已保存稿件")).toBeVisible();
+  const quality = page.getByRole("region", { name: "输出质量", exact: true });
+  await expect(quality.getByText("检查已保存稿件")).toBeVisible();
+  await expect(quality.getByText("待人工复核", { exact: true })).toBeVisible();
   const save = page.getByRole("button", { name: "提交本轮人工复核" });
   await expect(save).toBeDisabled();
   const fill = async () => {

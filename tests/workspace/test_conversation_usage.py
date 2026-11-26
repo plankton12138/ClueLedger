@@ -47,6 +47,19 @@ def test_openai_completions_full_usage_merges_cache_into_input() -> None:
     )
 
 
+def test_wire_usage_keeps_cached_input_from_real_request_events() -> None:
+    from tau_agent.messages import Usage
+
+    raw = Usage(input=100, output=20, cache_read=300, cache_write=40).model_dump(exclude_unset=True)
+    summary = summarize_events(
+        [{"type": "model_request_finished", "operation_id": "op1", "usage": raw}]
+    )
+    assert summary.totals.input_tokens == 440
+    assert summary.totals.total_tokens == 460
+    assert summary.totals.latest_cache_hit_rate == 300 / 440
+    assert summary.totals.session_cache_hit_rate == 300 / 440
+
+
 def test_reasoning_is_not_added_to_output_again() -> None:
     """两种协议都把推理计入输出；再叠加一次会虚增累计消耗。"""
     usage = reported_usage(
@@ -183,6 +196,11 @@ def test_totals_dict_matches_the_agreed_wire_fields() -> None:
         "requests_without_usage": 1,
         "requests_in_progress": 1,
         "model_duration_ms": 5300,
+        "latest_cache_hit_rate": None,
+        "session_cache_hit_rate": None,
+        "avg_output_tokens_per_second": None,
+        "avg_time_to_first_output_ms": None,
+        "estimated_cost_usd": None,
     }
 
 
@@ -405,11 +423,17 @@ def test_context_is_pending_before_any_request() -> None:
 
 
 def test_context_uses_the_running_request() -> None:
-    snapshot = context_snapshot(_request_with_estimate(1, "op1", finished=False))
+    estimate = _estimate()
+    estimate["compaction_threshold_tokens"] = 47_616
+    snapshot = context_snapshot(
+        _request_with_estimate(1, "op1", estimate=estimate, finished=False),
+        current=_selected_limits(),
+    )
 
     assert snapshot.status == "running"
     assert snapshot.estimated_active_tokens == 5000
     assert snapshot.context_window_tokens == 64_000
+    assert snapshot.compaction_threshold_tokens == 47_616
     assert snapshot.instructions_tokens == 1000
     assert snapshot.tools_tokens == 500
     assert snapshot.conversation_tokens == 3500

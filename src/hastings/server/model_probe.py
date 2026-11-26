@@ -28,7 +28,6 @@ from hastings.prompts import tools as prompt_tools
 from hastings.prompts.tasks import PROBE_PROMPT, PROBE_SYSTEM, probe_tool_prompt
 from hastings.prompts.tools import PROBE_TOOL_DESCRIPTION
 from hastings.server.model_limits import (
-    DEFAULT_PROJECT_INPUT_TOKENS,
     LimitProfile,
     ModelCapacity,
     ModelLimits,
@@ -452,7 +451,7 @@ async def probe_response(
     timeout: float = RESPONSE_TIMEOUT_SECONDS,
     factory: ProviderFactory | None = None,
     on_text: Callable[[str], None] | None = None,
-    project_limit: int = DEFAULT_PROJECT_INPUT_TOKENS,
+    project_limit: int | None = None,
 ) -> ProbeResult:
     """发一句固定短句，要求非空文本回复。
 
@@ -498,7 +497,7 @@ async def probe_tool(
     timeout: float = TOOL_TIMEOUT_SECONDS,
     factory: ProviderFactory | None = None,
     on_text: Callable[[str], None] | None = None,
-    project_limit: int = DEFAULT_PROJECT_INPUT_TOKENS,
+    project_limit: int | None = None,
 ) -> ProbeResult:
     """验证工具名、参数、结果回传与最终回复的完整往返（最多两次模型响应）。"""
     if not model:
@@ -614,7 +613,9 @@ async def _collect_text(
     return _text_of(message)
 
 
-def _probe_limits(profile: ProfileLike, model: str, project_limit: int) -> ModelLimits | None:
+def _probe_limits(
+    profile: ProfileLike, model: str, project_limit: int | None
+) -> ModelLimits | None:
     """探针的输入预算：与写作轮次同一套解析，不另立一套口径。"""
     try:
         return resolve_model_limits(cast(LimitProfile, profile), model, project_limit=project_limit)

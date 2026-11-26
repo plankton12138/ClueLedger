@@ -1,4 +1,4 @@
-/** 作品模块只读稿纸（v1.2）。模块内容的修改从对话发起。 */
+/** 作品模块只读稿纸。模块内容的修改从对话发起。 */
 
 import { useEffect, useLayoutEffect, useRef } from "react";
 

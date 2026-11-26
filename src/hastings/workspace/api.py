@@ -490,6 +490,11 @@ class UsageTotalsView(BaseModel):
     requests_without_usage: int = 0
     requests_in_progress: int = 0
     model_duration_ms: int | None = None
+    latest_cache_hit_rate: float | None = None
+    session_cache_hit_rate: float | None = None
+    avg_output_tokens_per_second: float | None = None
+    avg_time_to_first_output_ms: float | None = None
+    estimated_cost_usd: float | None = None
 
 
 class ContextView(BaseModel):
@@ -500,7 +505,7 @@ class ContextView(BaseModel):
 
     三个上限分开表达：``project_input_limit_tokens`` 是项目策略，
     ``model_input_limit_tokens`` 是模型允许的输入，``input_limit_tokens`` 是两者较小值——
-    主进度与请求检查只用最后这个。
+    请求检查使用有效输入硬上限，主进度可依据单独返回的压缩触发线。
     """
 
     status: Literal["pending", "running", "ready"]
@@ -546,13 +551,10 @@ class CompactionOperationView(BaseModel):
 
 
 class CompactionPolicyView(BaseModel):
-    """自动整理策略：界面据此说明「什么时候需要整理」。
-
-    阈值是可用输入预算的比例，不是窗口比例；整理本身也要预留空间。
-    """
+    """后端根据当前（或轮次冻结的）容量算出的实际触发点。"""
 
     auto_compaction: bool = True
-    threshold: float = 0.9
+    threshold_tokens: int | None = None
 
 
 class ConversationUsageView(BaseModel):
@@ -1420,17 +1422,7 @@ def create_file_workspace_router(hub: WorkspaceServices) -> APIRouter:
         return ConversationUsageView(
             conversation_id=conversation_id,
             through_seq=summary.through_seq,
-            usage=UsageTotalsView(
-                total_tokens=totals.total_tokens,
-                input_tokens=totals.input_tokens,
-                output_tokens=totals.output_tokens,
-                cache_read_tokens=totals.cache_read_tokens,
-                cache_write_tokens=totals.cache_write_tokens,
-                finished_requests=totals.finished_requests,
-                requests_without_usage=totals.requests_without_usage,
-                requests_in_progress=totals.requests_in_progress,
-                model_duration_ms=totals.model_duration_ms,
-            ),
+            usage=UsageTotalsView.model_validate(totals.as_dict()),
             context=ContextView(
                 status=context.status,
                 estimated_active_tokens=context.estimated_active_tokens,
@@ -1455,7 +1447,7 @@ def create_file_workspace_router(hub: WorkspaceServices) -> APIRouter:
             ),
             policy=CompactionPolicyView(
                 auto_compaction=service.auto_compaction,
-                threshold=service.compaction_threshold,
+                threshold_tokens=context.compaction_threshold_tokens,
             ),
             diagnostics=list(summary.diagnostics),
             revision=service.store.revision(),

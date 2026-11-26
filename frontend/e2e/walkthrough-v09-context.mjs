@@ -1,7 +1,7 @@
 /**
- * V09 浏览器走查：上下文入口、累计入口、整理后的显示、窄栏与键盘。
+ * 历史走查：用于复现 v0.9 的两个入口。当前版本的用量行请运行 context-usage.spec.ts。
  *
- * 运行前置：
+ * 在 v0.9 对应版本中的运行前置：
  *   1. frontend/ 已 npm run build；
  *   2. 服务已启动：uv run python -m hastings.server --port 8140 --state-dir <状态目录>
  * 用法：node e2e/walkthrough-v09-context.mjs <同一个状态目录>

@@ -73,13 +73,13 @@ class BoundaryProvider:
         return stream()
 
 
-def setup(tmp_path: Path, provider: BoundaryProvider, *, turns: int = 18):
+def setup(tmp_path: Path, provider: BoundaryProvider, *, turns: int = 18, window: int = 64_000):
     store = _store(tmp_path)
     cid = _seed(store, turns=turns)
     service = _service(tmp_path, provider, store)
     snapshot = _snapshot(provider)
     assert snapshot.limits is not None
-    snapshot = replace(snapshot, limits=replace(snapshot.limits, context_window_tokens=64_000))
+    snapshot = replace(snapshot, limits=replace(snapshot.limits, context_window_tokens=window))
     service.provider_factory = lambda: snapshot
     runner = CompactionRunner(service)
     return service, store, cid, runner
@@ -88,8 +88,7 @@ def setup(tmp_path: Path, provider: BoundaryProvider, *, turns: int = 18):
 def test_auto_compaction_projects_current_prompt_once_and_counts_summary(tmp_path: Path):
     async def scenario():
         provider = BoundaryProvider(tool=True)
-        service, store, cid, _ = setup(tmp_path, provider)
-        service.compaction_threshold = 0.05
+        service, store, cid, _ = setup(tmp_path, provider, window=36_000)
         info = await service.accept("继续讨论，不改文件", "new", conversation_id=cid)
         await service.wait(info.turn_id)
         events = list(store.events(cid))
@@ -105,6 +104,23 @@ def test_auto_compaction_projects_current_prompt_once_and_counts_summary(tmp_pat
         assert sum(not r["tools"] for r in provider.requests) == 1
         assert summarize_events(events).totals.finished_requests == 3
         assert not list(service.workspace.root.glob("**/*.tmp"))
+
+    asyncio.run(scenario())
+
+
+def test_million_token_window_sends_over_legacy_cap_without_compaction(tmp_path: Path):
+    async def scenario():
+        provider = BoundaryProvider()
+        service, store, cid, _ = setup(tmp_path, provider, turns=2, window=1_000_000)
+        info = await service.accept("只讨论。" + "正文" * 70_000, "new", conversation_id=cid)
+        await service.wait(info.turn_id)
+        events = list(store.events(cid))
+        assert events[-1]["status"] == "completed"
+        assert not any(event["type"] == "context_compaction_started" for event in events)
+        started = next(event for event in events if event["type"] == "model_request_started")
+        estimate = started["request_estimate"]
+        assert estimate["compaction_threshold_tokens"] == 983_616
+        assert 128_000 < estimate["total_tokens"] < estimate["compaction_threshold_tokens"]
 
     asyncio.run(scenario())
 
@@ -251,8 +267,7 @@ def test_summary_failure_does_not_repeat_or_abort_a_request_that_still_fits(tmp_
     async def scenario():
         provider = BoundaryProvider(tool=True)
         provider.fail_summary = True
-        service, store, cid, _ = setup(tmp_path, provider)
-        service.compaction_threshold = 0.05
+        service, store, cid, _ = setup(tmp_path, provider, window=36_000)
         info = await service.accept("只讨论", "new", conversation_id=cid)
         await service.wait(info.turn_id)
         assert list(store.events(cid))[-1]["status"] == "completed"
@@ -266,8 +281,7 @@ def test_summary_failure_does_not_repeat_or_abort_a_request_that_still_fits(tmp_
 def test_stop_writing_also_cancels_its_running_summary(tmp_path: Path):
     async def scenario():
         provider = BoundaryProvider(hang_summary=True)
-        service, store, cid, _ = setup(tmp_path, provider)
-        service.compaction_threshold = 0.05
+        service, store, cid, _ = setup(tmp_path, provider, window=36_000)
         info = await service.accept("只讨论", "new", conversation_id=cid)
         await asyncio.wait_for(provider.summary_started.wait(), 3)
         await service.pause_operation(info.operation_id, "pause")

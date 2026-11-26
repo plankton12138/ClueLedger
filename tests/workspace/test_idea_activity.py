@@ -230,7 +230,8 @@ def test_conversation_title_is_read_when_the_page_is_built(tmp_path: Path) -> No
     conversation_id = asyncio.run(scenario())
     index = _index(workspace, tmp_path)
     index.page(str(idea["idea_id"]))
-    ConversationStore(workspace_state_root(tmp_path / STATE, "w1")).rename(conversation_id, "灯塔那条")
+    store = ConversationStore(workspace_state_root(tmp_path / STATE, "w1"))
+    store.rename(conversation_id, "灯塔那条")
     assert index.page(str(idea["idea_id"]))["items"][0]["conversation_title"] == "灯塔那条"
 
 

@@ -10,6 +10,7 @@ from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, 
 from typing import Any
 
 from hastings.server.model_limits import ModelLimits
+from hastings.server.model_pricing import TokenPrices
 from hastings.workspace.activity import ActivityStore, redact
 from hastings.workspace.compaction import trim_request_messages
 from hastings.workspace.context_usage import (
@@ -132,6 +133,7 @@ def request_estimate(
         "model_input_limit_tokens": limits.model_input_limit_tokens if limits else None,
         "project_input_limit_tokens": limits.project_input_limit_tokens if limits else None,
         "input_limit_tokens": limits.input_limit() if limits else None,
+        "compaction_threshold_tokens": limits.compaction_threshold_tokens if limits else None,
         "input_limit_source": limits.input_limit_source if limits else "project",
         "output_reserve_tokens": limits.output_reserve_tokens if limits else None,
         "safety_tokens": limits.safety_tokens if limits else None,
@@ -152,6 +154,7 @@ class RecordedProvider:
         stage: str,
         identity: str = "",
         limits: ModelLimits | None = None,
+        pricing: TokenPrices | None = None,
         source_revisions: Mapping[str, str] | None = None,
         keep_recent_tokens: int | None = None,
         enforce_budget: bool = False,
@@ -166,6 +169,7 @@ class RecordedProvider:
         self.identity = identity
         #: 受理时冻结的容量；未知时预算只能是 unknown，不能按零处理。
         self.limits = limits
+        self.pricing = pricing
         #: 装配结果与资料版本，参与估算指纹。
         self.source_revisions = dict(source_revisions or {})
         #: 超预算时保留的近期规模；None 表示不裁剪（轮内裁剪由调用方开启）。
@@ -382,6 +386,7 @@ class RecordedProvider:
         started = time.monotonic()
         attempt_started = started
         first: int | None = None
+        estimated_cost_usd: float | None = None
         status, reason, usage, error = "interrupted", "", None, None
         partial = AssistantMessage(model=model)
         terminal = False
@@ -424,15 +429,13 @@ class RecordedProvider:
                             retry = True
                             working = trimmed
                             break
-                    # 开始事件只有响应壳，不能算首个输出。
+                    # 开始壳或空终态都不是首段输出。
                     if first is None and getattr(event, "type", "") in (
                         "text_delta",
                         "thinking_delta",
+                        "toolcall_start",
                         "toolcall_delta",
-                        "text_end",
-                        "thinking_end",
                         "toolcall_end",
-                        "done",
                     ):
                         first = int((time.monotonic() - started) * 1000)
                     if isinstance(event, AssistantDoneEvent | AssistantErrorEvent):
@@ -455,6 +458,8 @@ class RecordedProvider:
                             usage = message.usage.model_dump(
                                 mode="json", exclude={"cost"}, exclude_unset=True
                             )
+                            if self.pricing is not None:
+                                estimated_cost_usd = self.pricing.estimate_usd(message.usage)
                         if message.error_message:
                             error = message.error_message
                     else:
@@ -491,6 +496,7 @@ class RecordedProvider:
                     "status": status,
                     "stop_reason": reason,
                     "usage": usage,
+                    "estimated_cost_usd": estimated_cost_usd,
                     "message": error,
                     "duration_ms": int((time.monotonic() - started) * 1000),
                     "attempt_duration_ms": int((time.monotonic() - attempt_started) * 1000),

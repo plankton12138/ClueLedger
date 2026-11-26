@@ -25,6 +25,11 @@ export interface UsageTotals {
   requests_in_progress: number;
   /** 请求耗时之和；不是从打开会话到现在的时长。 */
   model_duration_ms: number | null;
+  estimated_cost_usd: number | null;
+  latest_cache_hit_rate: number | null;
+  session_cache_hit_rate: number | null;
+  avg_output_tokens_per_second: number | null;
+  avg_time_to_first_output_ms: number | null;
 }
 
 /** 没有请求的会话显示零；有用量缺失的会话显示未知，两者不能合并。 */
@@ -50,8 +55,8 @@ export interface ConversationUsageView {
 
 export interface CompactionPolicy {
   auto_compaction: boolean;
-  /** 可用输入预算的比例；触发点据此计算。 */
-  threshold: number;
+  /** 服务端实际使用的绝对触发点，不是输入硬上限。 */
+  threshold_tokens: number | null;
 }
 
 export function usageDisplayState(totals: UsageTotals): UsageDisplayState {
@@ -74,7 +79,8 @@ export function usageDisplayState(totals: UsageTotals): UsageDisplayState {
  * 运行中采用请求冻结的容量，空闲时读取当前容量；切换模型后等待新的输入估算。
  *
  * 三个上限分开表达：`project_input_limit_tokens` 是项目策略，`model_input_limit_tokens`
- * 是模型允许的输入，`input_limit_tokens` 是两者较小值——主进度只用最后这个。
+ * 是模型允许的输入，`input_limit_tokens` 是实际发送硬上限。启用自动压缩时，主进度
+ * 以服务端返回的自动压缩触发点为分母。
  */
 export interface ContextView {
   status: "pending" | "running" | "ready";
@@ -118,12 +124,18 @@ export function formatTokens(value: number | null): string {
   return `${scaled >= 100 ? Math.round(scaled) : scaled.toFixed(1)} 万`;
 }
 
-/** 占比只按有效输入预算算：模型窗口放明细，不再当主分母。 */
-export function contextShare(context: ContextView): number | null {
-  if (!context.input_limit_tokens || context.estimated_active_tokens === null) {
+function activeCompactionThreshold(policy?: CompactionPolicy | null): number | null {
+  const tokens = policy?.threshold_tokens;
+  return policy?.auto_compaction && typeof tokens === "number" && tokens > 0 ? tokens : null;
+}
+
+/** 启用自动压缩时进度以触发线为分母，否则用输入硬上限。 */
+export function contextShare(context: ContextView, policy?: CompactionPolicy | null): number | null {
+  const limit = activeCompactionThreshold(policy) ?? context.input_limit_tokens;
+  if (!limit || context.estimated_active_tokens === null) {
     return null;
   }
-  return context.estimated_active_tokens / context.input_limit_tokens;
+  return context.estimated_active_tokens / limit;
 }
 
 export function formatPercent(share: number | null): string {
@@ -148,10 +160,10 @@ export function hasCapacity(context: ContextView): boolean {
   return context.input_limit_tokens !== null && context.input_limit_tokens > 0;
 }
 
-/** 浮层首行：已用与有效输入预算；没有预算时如实说未知，不画进度条。 */
-export function contextAmount(context: ContextView): string {
+/** 浮层首行与入口占比使用同一分母。 */
+export function contextAmount(context: ContextView, policy?: CompactionPolicy | null): string {
   const used = context.estimated_active_tokens;
-  const limit = context.input_limit_tokens;
+  const limit = activeCompactionThreshold(policy) ?? context.input_limit_tokens;
   if (used === null) {
     // 还没有估算时给分母，不给 0%：缺估算不等于没占用。
     return limit === null ? "—" : `待估算 / ${formatCount(limit)} tokens`;
@@ -207,8 +219,7 @@ export function modelInputNote(context: ContextView): string | null {
 /**
  * 自动压缩的触发点。
  *
- * 阈值是有效输入预算的比例，不是窗口比例：压缩本身也要预留空间。
- * 预算未知或自动压缩关闭时不给数字，避免给出一个不存在的边界。
+ * 前端只显示服务端冻结的绝对阈值，不另算一遍。
  */
 export function autoCompactionNote(
   context: ContextView,
@@ -220,43 +231,21 @@ export function autoCompactionNote(
   if (!policy.auto_compaction) {
     return "自动压缩已关闭";
   }
-  if (context.input_limit_tokens === null || context.input_limit_tokens <= 0) {
-    return null;
-  }
-  const trigger = Math.ceil(context.input_limit_tokens * policy.threshold);
-  return `达到 ${formatCount(trigger)} tokens（有效输入预算的 ${Math.round(
-    policy.threshold * 100,
-  )}%）时自动压缩`;
+  const trigger = activeCompactionThreshold(policy);
+  return hasCapacity(context) && trigger !== null
+    ? `达到 ${formatCount(trigger)} tokens 时自动压缩`
+    : null;
 }
 
 /** 上下文入口的常驻文案：先是状态，再是数字。 */
-export function contextLabel(context: ContextView | null): string {
+export function contextLabel(context: ContextView | null, policy?: CompactionPolicy | null): string {
   if (!context || context.status === "pending" || context.estimated_active_tokens === null) {
     return "上下文 待计算";
   }
   const tokens = `≈${formatTokens(context.estimated_active_tokens)}`;
-  const share = contextShare(context);
+  const share = contextShare(context, policy);
   // 没有分母时把单位说清楚，避免「约 2716」被当成百分比或字数。
   return share === null ? `上下文 ${tokens} tokens` : `上下文 ${formatPercent(share)}`;
-}
-
-/** 累计入口的常驻文案；零、未知、部分必须分开说。 */
-export function usageLabel(totals: UsageTotals | null): string {
-  if (!totals) {
-    return "累计 —";
-  }
-  const state = usageDisplayState(totals);
-  if (state === "empty") {
-    return "累计 0";
-  }
-  if (state === "pending") {
-    return "累计 统计中";
-  }
-  if (state === "unknown") {
-    return "累计 未知";
-  }
-  const known = `累计 ${formatTokens(totals.total_tokens)}`;
-  return state === "partial" ? `${known}（部分未统计）` : known;
 }
 
 export interface BreakdownItem {
@@ -274,15 +263,28 @@ export function breakdown(context: ContextView): BreakdownItem[] {
   ];
 }
 
-export function formatDuration(ms: number | null): string {
-  if (ms === null) {
-    return "—";
-  }
-  if (ms < 60_000) {
-    return `${(ms / 1000).toFixed(1)} 秒`;
-  }
-  const minutes = Math.floor(ms / 60_000);
-  return `${minutes} 分 ${Math.round((ms % 60_000) / 1000)} 秒`;
+function compactUsageTokens(value: number | null): string {
+  if (value === null) return "—";
+  const compact = (value: number, unit: string) => `${Number(value.toFixed(1))}${unit}`;
+  if (value >= 1_000_000) return compact(value / 1_000_000, "m");
+  if (value >= 1_000) return compact(value / 1_000, "k");
+  return String(value);
+}
+
+export function usageSummaryLines(totals: UsageTotals): readonly [string, string, string] {
+  const cost = totals.estimated_cost_usd;
+  const price = cost == null ? "费用未知" : cost > 0 && cost < 0.001
+    ? "<$0.001" : `~$${cost.toFixed(cost < 1 ? 3 : 2)}`;
+  const percent = (share: number | null) => share == null ? "—" : `${Math.round(100 * share)}%`;
+  const tps = totals.avg_output_tokens_per_second?.toFixed(1) ?? "—";
+  const ttftMs = totals.avg_time_to_first_output_ms;
+  const ttft = ttftMs == null ? "—" : ttftMs < 1000
+    ? `${Math.round(ttftMs)}ms` : `${(ttftMs / 1000).toFixed(1)}s`;
+  return [
+    `${compactUsageTokens(totals.input_tokens)} 输入 · ${compactUsageTokens(totals.output_tokens)} 输出 · ${price}`,
+    `缓存：最近 ${percent(totals.latest_cache_hit_rate)} · 会话 ${percent(totals.session_cache_hit_rate)}`,
+    `平均 TPS ${tps} · 平均 TTFT ${ttft}`,
+  ];
 }
 
 /**

@@ -593,7 +593,7 @@ class StoryVariant(StrictRecord):
     chapter_plans: dict[str, ChapterPlan] = Field(default_factory=dict)
     information_threads: dict[str, InformationThread] = Field(default_factory=dict)
     information_moves: dict[str, InformationMove] = Field(default_factory=dict)
-    # -- 旧格式 2（过渡期保留读取，P5 删除） ------------------------------
+    # -- 旧格式 2（只读兼容） ---------------------------------------------
     #: 故事时间基准的显示说明，例如「案发当天 00:00」；不解析其中的日期。
     time_origin_label: str = Field(default="", max_length=200)
     stages: dict[str, StoryStage] = Field(default_factory=dict)

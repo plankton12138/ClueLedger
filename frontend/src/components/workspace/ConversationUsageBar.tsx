@@ -1,9 +1,6 @@
 import { operationKey, pauseOperation } from "../../api/operations";
 /**
- * 输入框下方的两个用量入口（0.9 U3）。
- *
- * 两个数字回答不同问题，所以是两个入口而不是一个面板：上下文说「还能不能继续写」，
- * 累计说「这段对话花掉多少」。混在一起时，作者会拿累计值去猜剩余空间。
+ * 输入框下方的用量行。同一浮层分区显示「这段对话用了多少」和「这次还能放多少」。
  *
  * 数据一律来自服务端聚合。组件只负责刷新时机与文案，不自己累计——前端再算一遍，
  * 刷新一次就会和实时推送对不上。
@@ -23,16 +20,14 @@ import {
   contextLabel,
   contextShare,
   formatCount,
-  formatDuration,
   formatPercent,
-  formatTokens,
   hasCapacity,
   inputLimitSourceLabel,
   isCompactionFinished,
   modelInputNote,
   modelWindowNote,
   usageDisplayState,
-  usageLabel,
+  usageSummaryLines,
 } from "../../api/contextUsage";
 import {
   fetchConversationUsage,
@@ -48,8 +43,6 @@ interface Props {
   refreshKey?: number;
 }
 
-type Panel = "context" | "usage" | null;
-
 /** 事件很密，读得太勤没有意义；300ms 足够跟上阅读节奏。 */
 const REFRESH_DELAY_MS = 300;
 
@@ -64,7 +57,7 @@ function ScopedUsageBar({
 }: Props) {
   const [view, setView] = useState<ConversationUsageView | null>(null);
   const modelRevision = useModelsStore((state) => state.revision);
-  const [panel, setPanel] = useState<Panel>(null);
+  const [open, setOpen] = useState(false);
   // 压缩完成后要重新读一次：占用与累计都会变。
   const [tick, setTick] = useState(0);
   const [lastOperation, setLastOperation] = useState<string | null>(null);
@@ -80,7 +73,7 @@ function ScopedUsageBar({
   const [position, setPosition] = useState({ bottom: 32, maxHeight: 320, left: 0 });
 
   useLayoutEffect(() => {
-    if (!panel || !root.current) return;
+    if (!open || !root.current) return;
     const node = root.current;
     const composer = node.closest(".chat-composer") ?? node;
     const update = () => {
@@ -93,7 +86,7 @@ function ScopedUsageBar({
     observer.observe(composer);
     window.addEventListener("resize", update);
     return () => { observer.disconnect(); window.removeEventListener("resize", update); };
-  }, [panel]);
+  }, [open]);
 
   useEffect(() => {
     if (!workspaceId || !conversationId) {
@@ -122,19 +115,19 @@ function ScopedUsageBar({
   }, [workspaceId, conversationId, refreshKey, tick, modelRevision]);
 
   useEffect(() => {
-    if (panel !== null) setTick((value) => value + 1);
-  }, [panel]);
+    if (open) setTick((value) => value + 1);
+  }, [open]);
 
   useEffect(() => {
-    if (panel === null) return;
+    if (!open) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        setPanel(null);
+        setOpen(false);
         trigger.current?.focus();
       }
     };
     const onClick = (event: MouseEvent) => {
-      if (root.current && !root.current.contains(event.target as Node)) setPanel(null);
+      if (root.current && !root.current.contains(event.target as Node)) setOpen(false);
     };
     document.addEventListener("keydown", onKey);
     document.addEventListener("pointerdown", onClick);
@@ -142,7 +135,7 @@ function ScopedUsageBar({
       document.removeEventListener("keydown", onKey);
       document.removeEventListener("pointerdown", onClick);
     };
-  }, [panel]);
+  }, [open]);
 
   useEffect(() => {
     if (!view?.compaction) return;
@@ -200,189 +193,188 @@ function ScopedUsageBar({
       .finally(() => setStopping(false));
   }, [workspaceId, conversationId, operation, stopping]);
 
-  const toggle = useCallback((next: Panel) => {
-    setPanel((current) => (current === next ? null : next));
-  }, []);
-
   const context = view?.context ?? null;
   const totals = view?.usage ?? null;
-  const share = context ? contextShare(context) : null;
+  const usageLines = totals && usageSummaryLines(totals);
+  const policy = view?.policy;
+  const share = context ? contextShare(context, policy) : null;
   const known = context ? hasCapacity(context) : false;
   const tight = context?.budget === "near" || context?.budget === "over";
   const items = context ? breakdown(context) : [];
-  const compactionHint = context ? autoCompactionNote(context, view?.policy) : null;
+  const compactionHint = context ? autoCompactionNote(context, policy) : null;
+  const showingTrigger = policy?.auto_compaction && (policy.threshold_tokens ?? 0) > 0;
   const modelInput = context ? modelInputNote(context) : null;
 
   return (
-    <div className="relative flex min-w-0 items-center gap-1" ref={root}>
+    <div className="relative flex min-w-0 items-center" ref={root}>
       <button
+        ref={trigger}
         type="button"
         className={`chat-usage-entry${tight ? " tight" : ""}`}
-        aria-expanded={panel === "context"}
-        aria-label="当前上下文占用"
-        onClick={(event) => { trigger.current = event.currentTarget; toggle("context"); }}
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        aria-label="用量行"
+        onClick={() => setOpen((current) => !current)}
       >
-        {contextLabel(context)}
-      </button>
-      <button
-        type="button"
-        className="chat-usage-entry"
-        aria-expanded={panel === "usage"}
-        aria-label="本次对话累计用量"
-        onClick={(event) => { trigger.current = event.currentTarget; toggle("usage"); }}
-      >
-        {usageLabel(totals)}
+        用量行 · {contextLabel(context, policy)}
       </button>
 
-      {panel === "context" && context && (
-        <div className="chat-usage-pop" style={position} role="dialog" aria-label="当前上下文">
-          <div className="flex items-baseline justify-between">
-            <span className="text-[11px] font-semibold text-fg-strong">当前上下文</span>
-            <span className="text-[11px] text-mute">
-              {context.status === "running" ? "本轮进行中" : "估算"}
-            </span>
-          </div>
-          <div className="mt-2 flex items-baseline justify-between gap-2 text-[11px]">
-            <span className="text-fg-strong">{contextAmount(context)}</span>
-            {known && share !== null && (
-              <span className={tight ? "text-amber" : "text-mute"}>
-                {formatPercent(share)}
-              </span>
-            )}
-          </div>
-          {known && share !== null && (
-            <div className="chat-usage-track mt-1" aria-hidden="true">
-              <div
-                className={`chat-usage-fill${tight ? " tight" : ""}`}
-                style={{ width: `${Math.min(100, Math.max(0, Math.round(share * 100)))}%` }}
-              />
-            </div>
-          )}
-          {context.estimated_active_tokens === null ? (
-            <p className="mt-2 text-[11px] leading-5 text-mute">
-              {known
-                ? context.status === "pending"
-                  ? "还没有发出请求；首次发送后按实际装配估算占用。"
-                  : "当前模型的上下文待估算；下次发送时更新。"
-                : "还没有可用的模型；先选择连接与模型。"}
-            </p>
-          ) : (
-            <dl className="mt-2 space-y-0.5 text-[11px] text-mute">
-              {items.map((item) => (
-                <div className="flex justify-between gap-2" key={item.key}>
-                  <dt>{item.label}</dt>
-                  <dd className="text-fg-strong">{formatCount(item.tokens)}</dd>
-                </div>
-              ))}
-            </dl>
-          )}
-          {context.output_reserve_tokens !== null && (
-            <p className="mt-2 text-[10px] leading-4 text-mute">
-              回复预留 {formatCount(context.output_reserve_tokens)} tokens
+      {open && (
+        <div className="chat-usage-pop" style={position} role="dialog" aria-label="用量行">
+          {!view && (
+            <p className="text-[11px] leading-5 text-mute">
+              {conversationId ? "暂未获取用量。" : "发送消息后可查看用量。"}
             </p>
           )}
-          <button
-            type="button"
-            className="mt-1 text-[10px] font-bold text-blue"
-            aria-expanded={detailsOpen}
-            onClick={() => setDetailsOpen((value) => !value)}
-          >
-            {detailsOpen ? "收起明细" : "容量明细"}
-          </button>
-          {detailsOpen && (
-            <div className="mt-1 space-y-0.5 text-[10px] leading-4 text-mute">
-              <p className="flex justify-between gap-2">
-                <span>输入预算</span>
-                <span>{formatCount(context.project_input_limit_tokens)} tokens</span>
-              </p>
-              <p className="flex justify-between gap-2">
-                <span>模型窗口</span>
-                <span>{modelWindowNote(context)}</span>
-              </p>
-              {modelInput !== null && (
-                <p className="flex justify-between gap-2">
-                  <span>模型可用输入</span>
-                  <span>{modelInput}</span>
+          {totals && usageLines && (
+            <section aria-label="本次对话累计用量">
+              <div className="flex items-baseline justify-between">
+                <span className="text-[11px] font-semibold text-fg-strong">本次对话累计</span>
+                <span className="text-[11px] text-mute">{totals.finished_requests} 次请求</span>
+              </div>
+              {usageDisplayState(totals) === "unknown" && (
+                <p className="mt-2 text-[11px] leading-5 text-mute">
+                  供应商没有返回用量，累计值未知。
                 </p>
               )}
-              <p className="flex justify-between gap-2">
-                <span>安全余量</span>
-                <span>{formatCount(context.safety_tokens)} tokens</span>
+              {usageDisplayState(totals) === "empty" && (
+                <p className="mt-2 text-[11px] leading-5 text-mute">还没有发出请求。</p>
+              )}
+              <div className="mt-2 space-y-0.5 text-[11px] leading-4 tabular-nums text-mute">
+                <p className="text-fg-strong" title="输入含缓存；美元费用按已知公开 API 标价估算，DeepSeek 使用峰时参考价，不代表账单。">
+                  {usageLines[0]}
+                </p>
+                <p title="会话命中率按有缓存数据的请求汇总：命中 token 数除以总输入 token 数。">
+                  {usageLines[1]}
+                </p>
+                <p title="TPS：有计时的输出 token 数除以请求耗时；TTFT：收到首段输出的平均耗时。">
+                  {usageLines[2]}
+                </p>
+              </div>
+              <p className="mt-1 text-[10px] leading-4 text-mute">
+                {totals.requests_without_usage > 0
+                  ? `${totals.requests_without_usage} 次请求未统计`
+                  : totals.finished_requests > 0 ? "全部请求都有用量" : ""}
+                {totals.requests_in_progress > 0 && `；${totals.requests_in_progress} 次进行中`}
               </p>
-              <p className="flex justify-between gap-2">
-                <span>生效上限</span>
-                <span>{inputLimitSourceLabel(context.input_limit_source)}</span>
-              </p>
-              <p className="flex justify-between gap-2">
-                <span>容量来源</span>
-                <span>{capacitySourceLabel(context.capacity_source)}</span>
-              </p>
-              {compactionHint && <p>{compactionHint}</p>}
-            </div>
+            </section>
           )}
-          {!known && (
-            <p className="mt-1 text-[10px] leading-4 text-mute">
-              当前输入预算未获取，暂不显示百分比。
-            </p>
-          )}
-          {context.status !== "pending" && (
-            <div className="mt-2 flex items-center justify-between gap-2 border-t border-panel-head-edge pt-2">
+          {context && (
+            <section className="mt-2 border-t border-panel-head-edge pt-2" aria-label="当前上下文">
+              <div className="flex items-baseline justify-between">
+                <span className="text-[11px] font-semibold text-fg-strong">当前上下文</span>
+                <span className="text-[11px] text-mute">
+                  {context.status === "running" ? "本轮进行中" : "估算"}
+                </span>
+              </div>
+              <div className="mt-2 flex items-baseline justify-between gap-2 text-[11px]">
+                <span className="text-fg-strong" title={showingTrigger ? "分母为自动压缩触发点" : "分母为输入硬上限"}>
+                  {contextAmount(context, policy)}
+                </span>
+                {known && share !== null && (
+                  <span className={tight ? "text-amber" : "text-mute"}>
+                    {formatPercent(share)}
+                  </span>
+                )}
+              </div>
+              {known && share !== null && (
+                <div className="chat-usage-track mt-1" aria-hidden="true">
+                  <div
+                    className={`chat-usage-fill${tight ? " tight" : ""}`}
+                    style={{ width: `${Math.min(100, Math.max(0, Math.round(share * 100)))}%` }}
+                  />
+                </div>
+              )}
+              {context.estimated_active_tokens === null ? (
+                <p className="mt-2 text-[11px] leading-5 text-mute">
+                  {known
+                    ? context.status === "pending"
+                      ? "还没有发出请求；首次发送后按实际装配估算占用。"
+                      : "当前模型的上下文待估算；下次发送时更新。"
+                    : "还没有可用的模型；先选择连接与模型。"}
+                </p>
+              ) : (
+                <dl className="mt-2 space-y-0.5 text-[11px] text-mute">
+                  {items.map((item) => (
+                    <div className="flex justify-between gap-2" key={item.key}>
+                      <dt>{item.label}</dt>
+                      <dd className="text-fg-strong">{formatCount(item.tokens)}</dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
+              {context.output_reserve_tokens !== null && (
+                <p className="mt-2 text-[10px] leading-4 text-mute">
+                  回复预留 {formatCount(context.output_reserve_tokens)} tokens
+                </p>
+              )}
               <button
                 type="button"
-                className="text-[10px] font-bold text-blue disabled:text-mute"
-                disabled={operation !== null || submitting}
-                onClick={compact}
+                className="mt-1 text-[10px] font-bold text-blue"
+                aria-expanded={detailsOpen}
+                onClick={() => setDetailsOpen((value) => !value)}
               >
-                {submitting ? "正在受理…" : operation === null ? "压缩上下文" : operation.state === "queued" ? "等待压缩…" : "正在压缩…"}
+                {detailsOpen ? "收起明细" : "容量明细"}
               </button>
-              {operation && <button type="button" className="text-[10px] font-bold text-blue" disabled={stopping} onClick={stop}>{stopping ? "正在停止…" : "停止压缩"}</button>}
-            </div>
+              {detailsOpen && (
+                <div className="mt-1 space-y-0.5 text-[10px] leading-4 text-mute">
+                  <p className="flex justify-between gap-2">
+                    <span>输入硬上限</span>
+                    <span>{context.input_limit_tokens === null ? "未知" : `${formatCount(context.input_limit_tokens)} tokens`}</span>
+                  </p>
+                  {context.project_input_limit_tokens !== null && (
+                    <p className="flex justify-between gap-2">
+                      <span>项目输入上限</span>
+                      <span>{formatCount(context.project_input_limit_tokens)} tokens</span>
+                    </p>
+                  )}
+                  <p className="flex justify-between gap-2">
+                    <span>模型窗口</span>
+                    <span>{modelWindowNote(context)}</span>
+                  </p>
+                  {modelInput !== null && (
+                    <p className="flex justify-between gap-2">
+                      <span>模型可用输入</span>
+                      <span>{modelInput}</span>
+                    </p>
+                  )}
+                  <p className="flex justify-between gap-2">
+                    <span>安全余量</span>
+                    <span>{formatCount(context.safety_tokens)} tokens</span>
+                  </p>
+                  <p className="flex justify-between gap-2">
+                    <span>预算取值</span>
+                    <span>{inputLimitSourceLabel(context.input_limit_source)}</span>
+                  </p>
+                  <p className="flex justify-between gap-2">
+                    <span>容量来源</span>
+                    <span>{capacitySourceLabel(context.capacity_source)}</span>
+                  </p>
+                  {compactionHint && <p>{compactionHint}</p>}
+                </div>
+              )}
+              {!known && (
+                <p className="mt-1 text-[10px] leading-4 text-mute">
+                  当前输入预算未获取，暂不显示百分比。
+                </p>
+              )}
+              {context.status !== "pending" && (
+                <div className="mt-2 flex items-center justify-between gap-2 border-t border-panel-head-edge pt-2">
+                  <button
+                    type="button"
+                    className="text-[10px] font-bold text-blue disabled:text-mute"
+                    disabled={operation !== null || submitting}
+                    onClick={compact}
+                  >
+                    {submitting ? "正在受理…" : operation === null ? "压缩上下文" : operation.state === "queued" ? "等待压缩…" : "正在压缩…"}
+                  </button>
+                  {operation && <button type="button" className="text-[10px] font-bold text-blue" disabled={stopping} onClick={stop}>{stopping ? "正在停止…" : "停止压缩"}</button>}
+                </div>
+              )}
+              {context.status !== "pending" && lastOperation && <OperationControls key={lastOperation} operationId={lastOperation} onDone={() => setTick(value => value + 1)} />}
+              {context.status !== "pending" && note && <p role="status" className="mt-1 text-[10px] leading-4 text-mute">{note}</p>}
+            </section>
           )}
-          {context.status !== "pending" && lastOperation && <OperationControls key={lastOperation} operationId={lastOperation} onDone={() => setTick(value => value + 1)} />}
-          {context.status !== "pending" && note && <p role="status" className="mt-1 text-[10px] leading-4 text-mute">{note}</p>}
-        </div>
-      )}
-
-      {panel === "usage" && totals && (
-        <div className="chat-usage-pop" style={position} role="dialog" aria-label="本次对话累计用量">
-          <div className="flex items-baseline justify-between">
-            <span className="text-[11px] font-semibold text-fg-strong">本次对话</span>
-            <span className="text-[11px] text-mute">{totals.finished_requests} 次请求</span>
-          </div>
-          {usageDisplayState(totals) === "unknown" && (
-            <p className="mt-2 text-[11px] leading-5 text-mute">
-              供应商没有返回用量，累计值未知。
-            </p>
-          )}
-          {usageDisplayState(totals) === "empty" && (
-            <p className="mt-2 text-[11px] leading-5 text-mute">还没有发出请求。</p>
-          )}
-          {totals.total_tokens !== null && (
-            <dl className="mt-2 space-y-0.5 text-[11px] text-mute">
-              <div className="flex justify-between">
-                <dt>输出</dt>
-                <dd className="text-fg-strong">{formatTokens(totals.output_tokens)}</dd>
-              </div>
-              <div className="flex justify-between">
-                <dt>输入</dt>
-                <dd className="text-fg-strong">{formatTokens(totals.input_tokens)}</dd>
-              </div>
-              <div className="flex justify-between">
-                <dt>其中缓存读取</dt>
-                <dd className="text-fg-strong">{formatTokens(totals.cache_read_tokens)}</dd>
-              </div>
-            </dl>
-          )}
-          <p className="mt-2 flex justify-between text-[10px] leading-4 text-mute">
-            <span>模型用时 {formatDuration(totals.model_duration_ms)}</span>
-            <span>{formatTokens(totals.total_tokens)}</span>
-          </p>
-          <p className="mt-1 text-[10px] leading-4 text-mute">
-            {totals.requests_without_usage > 0
-              ? `${totals.requests_without_usage} 次请求未统计`
-              : "全部请求都有用量"}
-            {totals.requests_in_progress > 0 && `；${totals.requests_in_progress} 次进行中`}
-          </p>
         </div>
       )}
     </div>
