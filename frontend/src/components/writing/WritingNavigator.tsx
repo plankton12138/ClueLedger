@@ -1,11 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { ListTree, Pencil } from "lucide-react";
 import type { WritingBookView } from "../../api/writing";
 import { STRUCTURE_PATH } from "../../api/structure";
 import { useWorkspaceStore } from "../../state/workspace";
-import { useWorkspaceModulesStore } from "../../state/workspaceModules";
 import { useWritingStore } from "../../state/writing";
-import WorkspaceModules from "../workspace/WorkspaceModules";
 import { AppDialog } from "../ui/AppDialog";
 import { Button } from "../ui/Button";
 import { Field } from "../ui/Field";
@@ -18,7 +16,6 @@ export default function WritingNavigator({
   onStructure,
   onChapter,
   onProse,
-  onAskModules,
   onAskStructure,
   planRevision,
 }: {
@@ -29,8 +26,6 @@ export default function WritingNavigator({
   onStructure: () => void;
   onChapter: (chapterId: string) => void;
   onProse: (path: string) => void;
-  /** 把“让模型补充资料”的请求填进对话草稿，不直接发送。 */
-  onAskModules: () => void;
   /** 结构尚未建立时，把作者带到对话建立第一版结构。 */
   onAskStructure: () => void;
   /** 当前作品修订；修改章节名时作为并发前提。 */
@@ -42,15 +37,11 @@ export default function WritingNavigator({
     | { kind: "chapter"; id: string; label: string; prosePath: string | null }
     | { kind: "prose"; path: string; label: string; digest: string };
   const currentId = useWorkspaceStore(state => state.currentId);
-  const moduleOpen = useWorkspaceModulesStore(state => state.selected?.workspaceId === currentId);
-  const extras = useRef<HTMLDetailsElement>(null);
   const renameInput = useRef<HTMLInputElement>(null);
   const [renaming, setRenaming] = useState<RenameTarget | null>(null);
   const [renameTitle, setRenameTitle] = useState("");
   const [renameError, setRenameError] = useState<string | null>(null);
   const [renamingBusy, setRenamingBusy] = useState(false);
-  // 正在读哪份模块内容，左栏就展开到哪一条，不把当前阅读位置藏起来。
-  useEffect(() => { if (moduleOpen && extras.current) extras.current.open = true; }, [moduleOpen, currentId]);
   const structureActive = selectedProsePath === STRUCTURE_PATH;
   const structureExists = Boolean(book?.structure_exists);
   const structureLoading = loading && !book;
@@ -185,14 +176,6 @@ export default function WritingNavigator({
             {loading ? "正在读取…" : "还没有章节。"}
           </li>}
         </ul>
-      </details>
-      <details className="writing-nav-extras" ref={extras}>
-        <summary>作品模块</summary>
-        <div className="writing-nav-module-hint">
-          <p>人物小传、故事背景等长期资料，可以让模型判断并创建。</p>
-          <button type="button" onClick={onAskModules}>让模型补充资料</button>
-        </div>
-        {currentId && <WorkspaceModules workspaceId={currentId} />}
       </details>
     </div>
     <AppDialog

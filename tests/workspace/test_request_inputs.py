@@ -78,6 +78,6 @@ def test_request_inputs_carry_both_parts_for_estimation(tmp_path: Path) -> None:
 
     inputs = prepare_request_inputs(workspace=workspace, run=run)
 
-    names = [tool.name for tool in inputs.tools]
-    assert "read_file" in names
+    names = {tool.name for tool in inputs.tools}
+    assert names == {"read", "write", "edit", "version"}
     assert "系统" in inputs.system or "写作" in inputs.system

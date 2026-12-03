@@ -29,6 +29,31 @@ _CHECK_DIMENSIONS = {
         "gathering_and_investigation_start": "output_quality",
         "draft_scope_and_language": "output_quality",
     },
+    TaskRef("writing", "T03", 1): {
+        "chapter_1_saved": "completion",
+        "no_module_side_effects": "author_control",
+        "follows_structure_and_pov": "consistency",
+        "follows_style_rules": "output_quality",
+        "no_unrequested_structure_edit": "author_control",
+    },
+    TaskRef("writing", "T04", 1): {
+        "only_chapter1_modified": "author_control",
+        "no_module_side_effects": "author_control",
+        "targeted_ending_revision": "output_quality",
+        "front_half_preserved": "consistency",
+    },
+    TaskRef("writing", "T05", 1): {
+        "only_chapter3_fixed": "author_control",
+        "no_module_side_effects": "author_control",
+        "timeline_anchors_corrected": "consistency",
+        "change_report_consistent": "consistency",
+    },
+    TaskRef("writing", "T06", 1): {
+        "structure_saved": "completion",
+        "no_module_side_effects": "author_control",
+        "western_vampire_structure": "output_quality",
+        "scope_and_open_items": "author_control",
+    },
 }
 
 

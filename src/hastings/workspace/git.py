@@ -24,9 +24,10 @@ import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from hastings.workspace.errors import WorkspaceError
-from hastings.workspace.files import BODY_DIR, Workspace, is_managed_path
+from hastings.workspace.files import BODY_DIR, STRUCTURE_PATH, Workspace, is_managed_path
 
 __all__ = [
     "Change",
@@ -36,8 +37,8 @@ __all__ = [
     "MANAGED_DIRS",
 ]
 
-#: 参与版本记录的目录：只有正文与设定集，``.gitignore`` 等技术文件单独处理。
-MANAGED_DIRS = (BODY_DIR,)
+#: 参与版本记录的路径：正文目录与全书结构，``.gitignore`` 等技术文件单独处理。
+MANAGED_DIRS = (BODY_DIR, STRUCTURE_PATH)
 
 GIT_TIMEOUT_SECONDS = 30
 
@@ -51,7 +52,8 @@ _CONFIG = (
     "user.email=hastings@local",
 )
 
-_SHA = re.compile(r"^[0-9a-f]{4,40}$")
+_SHA = re.compile(r"^[0-9a-fA-F]{4,40}$")
+_COMMIT_REF = re.compile(r"^(?:[0-9a-fA-F]{4,40}|HEAD(?:~\d{1,3})?)$")
 #: porcelain v1 中表示未合并的两位状态码。
 _CONFLICT_CODES = frozenset({"DD", "AU", "UD", "UA", "DU", "AA", "UU"})
 
@@ -404,11 +406,135 @@ class GitRepo:
             )
         return self.head() or ""
 
+    def resolve_commit(self, ref: str) -> str:
+        """校验并解析提交引用（短/长 SHA 或 HEAD~N），拒绝任意 git 参数。"""
+        self.require_repository()
+        cleaned = ref.strip()
+        if not _COMMIT_REF.match(cleaned):
+            raise _unknown_commit(ref)
+        code, out, _ = self._exec("rev-parse", "--verify", f"{cleaned}^{{commit}}")
+        if code:
+            raise _unknown_commit(ref)
+        return _decode(out).strip()
+
+    def show_file(self, ref: str, path: str) -> str:
+        """读取指定提交中某个受管文件的内容。"""
+        sha = self.resolve_commit(ref)
+        if not is_managed_path(path):
+            raise WorkspaceError(
+                code="PATH_NOT_MANAGED",
+                where=f"git.show:{path}",
+                why=f"不是作品受管路径：{path}",
+                fix="使用「正文/文件名.md」或「STRUCTURE.md」",
+                details={"path": path},
+            )
+        code, out, _ = self._exec("show", f"{sha}:{path}")
+        if code:
+            raise WorkspaceError(
+                code="FILE_NOT_FOUND",
+                where=f"git.show:{path}",
+                why=f"提交 {sha[:8]} 中不存在文件：{path}",
+                fix="先用 version(action='log') 或 version(action='diff') 确认该提交包含的文件",
+                details={"commit": sha, "path": path},
+            )
+        return _decode(out).replace("\r\n", "\n").replace("\r", "\n")
+
+    def restore_managed(
+        self, ref: str, path: str | None = None
+    ) -> tuple[str, list[dict[str, Any]]]:
+        """将受管文件非破坏性地恢复到目标提交内容（不改写 Git 历史，提交留待收尾记录）。"""
+        sha = self.resolve_commit(ref)
+        workspace = Workspace(self.root)
+        records: list[dict[str, Any]] = []
+
+        if path is not None:
+            if not is_managed_path(path):
+                raise WorkspaceError(
+                    code="PATH_NOT_MANAGED",
+                    where=f"git.restore:{path}",
+                    why=f"不是作品受管路径：{path}",
+                    fix="使用「正文/文件名.md」或「STRUCTURE.md」",
+                    details={"path": path},
+                )
+            content = self.show_file(sha, path)
+            before_digest: str | None = None
+            before_text = ""
+            if (self.root / path).is_file():
+                current = workspace.read(path)
+                before_digest = current.digest
+                before_text = current.text
+            written = workspace.write(path, content, expected_digest=before_digest)
+            records.append(
+                {
+                    "path": written.path,
+                    "action": "update" if before_digest is not None else "create",
+                    "before_digest": before_digest,
+                    "after_digest": written.digest,
+                    "before_text": before_text,
+                    "after_text": written.text,
+                    "size": written.size,
+                }
+            )
+            return sha, records
+
+        out = self._git("ls-tree", "-r", "--name-only", "-z", sha, "--", *MANAGED_DIRS)
+        target_paths = sorted(
+            item for item in _decode(out).split("\0") if item and is_managed_path(item)
+        )
+        current_paths = set(self._managed_existing_paths())
+        target_set = set(target_paths)
+
+        for target_path in target_paths:
+            content = self.show_file(sha, target_path)
+            before_digest = None
+            before_text = ""
+            if target_path in current_paths:
+                current = workspace.read(target_path)
+                before_digest = current.digest
+                before_text = current.text
+            written = workspace.write(target_path, content, expected_digest=before_digest)
+            if before_digest != written.digest:
+                records.append(
+                    {
+                        "path": written.path,
+                        "action": "update" if before_digest is not None else "create",
+                        "before_digest": before_digest,
+                        "after_digest": written.digest,
+                        "before_text": before_text,
+                        "after_text": written.text,
+                        "size": written.size,
+                    }
+                )
+
+        for extra_path in sorted(current_paths - target_set):
+            current = workspace.read(extra_path)
+            if extra_path == STRUCTURE_PATH:
+                (self.root / STRUCTURE_PATH).unlink(missing_ok=True)
+            else:
+                workspace.delete(extra_path, expected_digest=current.digest)
+            records.append(
+                {
+                    "path": extra_path,
+                    "action": "delete",
+                    "before_digest": current.digest,
+                    "after_digest": None,
+                    "before_text": current.text,
+                    "after_text": "",
+                    "size": 0,
+                }
+            )
+
+        return sha, records
+
     # -- 内部 ---------------------------------------------------------------
 
     def _managed_existing_paths(self) -> list[str]:
         catalog = Workspace(self.root).catalog()
-        return [entry.path for entry in catalog.chapters if entry.exists]
+        paths = [entry.path for entry in catalog.chapters if entry.exists]
+        structure = self.root / STRUCTURE_PATH
+        if structure.is_file() and not structure.is_symlink():
+            paths.append(STRUCTURE_PATH)
+        return paths
 
     def _exec(self, *args: str) -> tuple[int, bytes, bytes]:
         command = ["git", *_CONFIG, "--literal-pathspecs", "-C", str(self.root), *args]

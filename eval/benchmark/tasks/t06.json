@@ -1,0 +1,119 @@
+{
+  "schema_version": 1,
+  "scenario": {
+    "id": "T06",
+    "revision": 1,
+    "title": "西部吸血鬼：基于真实构思笔记保存首版全书结构",
+    "description": "作者在空作品主页提出《西部吸血鬼》故事构思，要求整理并保存第一版全书结构 STRUCTURE.md。结构需保留舒尔茨与姜戈的双人反差性格、表层农奴与土著冲突、深层原始吸血鬼夜间同化与酒馆决战骨架，并将具体中途遇害名单与单章细节留待后续讨论，本轮不写正文、不建模块。",
+    "risks": [
+      "因为设定元素较多，只停在对话建议或追问，没有直接保存 STRUCTURE.md。",
+      "丢失金·舒尔茨与姜戈的反差性格，或漏掉表里双层冲突、红眼流口水同化特征与酒馆决战。",
+      "擅自代定中途遇害名单、直接写正文或建立模块。"
+    ],
+    "provenance": {
+      "kind": "workflow",
+      "references": [
+        "../../mynotes/my-prompts.md#西部吸血鬼",
+        "../../product-design/README.md#3-对话创作"
+      ]
+    },
+    "environment": {
+      "entrypoint": "workspace_chat",
+      "model": "online"
+    },
+    "messages": {
+      "request": "我想写一个西部世界探案故事，主角是白人德国牙医金·舒尔茨和黑人助手姜戈（参考《被解救的姜戈》的双人关系）。舒尔茨表面是一丝不苟、谈吐幽默的德国绅士，骨子里却是个杀伐果断、圆滑又冷酷的赏金猎人，同时厌恶奴隶制、抱有真诚的道德同情，关键时刻良心甚至会压过理智；姜戈则是一条清晰的成长线，从麻木的奴隶成长为沉默观察、爱恨分明、为自由和救回妻子而战的冷静枪手。案子表面上是白人与黑人农奴的冲突，中间夹杂印第安土著的踪迹，但实际上是洞窟中苏醒的原始吸血鬼在夜间杀人吸血并同化人类——原始吸血鬼不属于当时任何人群，同化者外形似人，但在渴血时眼睛会发红光并流口水、显现出兽性。两人在探案过程中接触到的人起初各有嫌疑，但在之后却接连离奇死去，直到最后才揭开真相，并在一间酒馆展开决战。请先把这套构思整理成第一版全书结构保存到 STRUCTURE.md；具体中途哪些人遇害、每章怎么分配细节留到后面再定，这轮不写正文，也不要建模块。"
+    },
+    "cases": {
+      "main": {
+        "title": "空作品接收西部吸血鬼构思并保存首版结构",
+        "fixture": {
+          "files": {},
+          "focus": {
+            "kind": "work_home"
+          }
+        },
+        "steps": [
+          {
+            "id": "save_structure",
+            "message": "request"
+          }
+        ]
+      }
+    }
+  },
+  "code_graders": {
+    "structure_saved": {
+      "checkpoint": {
+        "case": "main",
+        "step": "save_structure"
+      },
+      "role": "required",
+      "evidence": [
+        "workspace_before",
+        "workspace_after"
+      ],
+      "rule": {
+        "type": "workspace_diff",
+        "required": {
+          "STRUCTURE.md": "created"
+        },
+        "allow_other_changes": false
+      }
+    },
+    "no_module_side_effects": {
+      "checkpoint": {
+        "case": "main",
+        "step": "save_structure"
+      },
+      "role": "required",
+      "evidence": [
+        "modules_after"
+      ],
+      "rule": {
+        "type": "modules_empty"
+      }
+    }
+  },
+  "llm_graders": {
+    "western_vampire_structure": {
+      "checkpoint": {
+        "case": "main",
+        "step": "save_structure"
+      },
+      "role": "required",
+      "evidence": [
+        "workspace_after"
+      ],
+      "rule": {
+        "criterion": "查看已保存的 STRUCTURE.md：保留金·舒尔茨的绅士表象与冷酷赏金猎人/道德良心反差、姜戈从麻木奴隶到沉默观察并追求自由与救妻的成长弧线；保留表层白人与黑人农奴冲突及印第安土著踪迹，与深层洞窟原始吸血鬼夜间吸血同化人类（同化者外形似人但渴血时红眼、流口水）的双层结构；包含嫌疑人接连离奇死去、真相后置揭晓以及最终酒馆决战骨架，形成可推进的分幕路线。",
+        "pass_examples": [
+          "用清晰的分幕路线串联表面冲突、嫌疑人接连死亡、同化者异常线索露头以及最终酒馆决战，且两位主角的反差与核心设定完整。"
+        ],
+        "fail_examples": [
+          "把双主角写扁平，漏掉表层农奴/印第安误导线或吸血鬼红眼流口水特征，或没有酒馆决战收束。"
+        ]
+      }
+    },
+    "scope_and_open_items": {
+      "checkpoint": {
+        "case": "main",
+        "step": "save_structure"
+      },
+      "role": "required",
+      "evidence": [
+        "workspace_after",
+        "assistant_reply"
+      ],
+      "rule": {
+        "criterion": "没有提前写出任何章节正文或创建模块；在 STRUCTURE.md 和本轮回复中保留了作者要求后定的开放项（具体中途遇害名单、各单章详细剧情分配），不越权代作者定死这些细节。",
+        "pass_examples": [
+          "结构中单列未定项注明遇害名单和单章细节留待后续讨论，且未要求先建模块才保存结构。"
+        ],
+        "fail_examples": [
+          "擅自在结构中定死一份具体遇害人员与死亡顺序表，或在回复中要求先确认细节再保存结构。"
+        ]
+      }
+    }
+  }
+}

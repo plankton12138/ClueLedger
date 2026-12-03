@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 export type TaskKey = { library_id: string; task_id: string; revision: number };
 export type TaskRow = TaskKey & { title: string };
@@ -25,11 +25,82 @@ export type TaskDetail = {
 };
 export type Page<T> = { items: T[]; has_more: boolean };
 export type TaskPage = Page<TaskRow> & { libraries: string[] };
+export type ToolMetrics = {
+  name: string;
+  total: number;
+  succeeded: number;
+  failed: number;
+  retries: number;
+  error_codes: string[];
+};
+export type ContextBreakdown = {
+  system_tokens?: number;
+  tool_tokens?: number;
+  message_tokens?: number;
+  protocol_tokens?: number;
+};
+
+export type RunMetrics = {
+  duration_ms: number | null;
+  model_duration_ms: number | null;
+  tool_duration_ms: number | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  total_tokens: number | null;
+  cache_read_tokens: number | null;
+  usage_partial: boolean;
+  peak_context_tokens?: number | null;
+  final_context_tokens?: number | null;
+  context_window_tokens?: number | null;
+  input_limit_tokens?: number | null;
+  peak_context_ratio?: number | null;
+  context_breakdown?: ContextBreakdown | null;
+  context_trimmed_count?: number;
+  turns: number;
+  model_requests: number;
+  model_retries: number;
+  tool_calls_total: number;
+  tool_calls_succeeded: number;
+  tool_calls_failed: number;
+  tool_success_rate: number | null;
+  tool_retries: number;
+  gate_blocked_count: number;
+  by_tool: ToolMetrics[];
+};
+export type MetricDiff = {
+  metric: string;
+  baseline: number | null;
+  current: number | null;
+  delta: number | null;
+};
+export type LiveSummary = {
+  phase: string;
+  phase_label: string;
+  current_activity: string;
+  elapsed_ms: number;
+  started_at?: string | null;
+  cancel_requested: boolean;
+  log_count: number;
+  last_seq: number;
+  done: boolean;
+};
+export type LiveLogEntry = {
+  seq: number;
+  at?: string | null;
+  elapsed_ms: number;
+  level: "info" | "warn" | "error";
+  kind: string;
+  title: string;
+  preview?: string | null;
+  meta?: Record<string, unknown>;
+};
 export type Run = {
   run_id: string; kind: "task" | "regression"; task?: TaskKey | null;
   title?: string | null; started_at?: string | null; execution_status: string;
   verdict?: string | null; model?: string | null; turn_id?: string | null;
   review_status?: string | null; baseline_id?: string | null;
+  product_version?: string | null; metrics?: RunMetrics | null;
+  live?: LiveSummary | null;
 };
 export type RunPage = Page<Run> & { default_run_id?: string | null };
 export type Check = {
@@ -42,8 +113,16 @@ export type RunDetail = {
   run: Run; report: Report | null; review_status: string; evidence_sha256?: string;
   review_inputs: Record<string, { rule: Rule; evidence_refs: string[] }>;
   milestones: Milestone[]; baseline_id?: string | null;
+  product_version?: string | null; metrics?: RunMetrics | null;
+  live?: LiveSummary | null;
   evidence_versions: string[]; evidence_version?: string;
   report_versions: string[]; report_version?: string; available_evidence: string[];
+};
+export type EvidencePayload = Rule & {
+  workspace_texts?: Record<string, string>;
+  structure_text?: string;
+  prose_text?: string;
+  assistant_reply?: string;
 };
 export type TraceArchive = { events: import("../components/trace/types").TraceEvent[]; details: Record<string, Rule> };
 export type Comparison = {
@@ -51,7 +130,52 @@ export type Comparison = {
   differences: { field: string; baseline: unknown; current: unknown }[];
   expected_changes?: { field: string; baseline: unknown; current: unknown }[];
   check_diffs?: { check_id: string; baseline?: string | null; current?: string | null; role?: string | null }[];
+  metric_diffs?: MetricDiff[];
   comparable: boolean;
+};
+export type VersionItem = {
+  version: string;
+  short_version: string;
+  run_count: number;
+  task_count: number;
+  models: string[];
+  latest_at?: string | null;
+};
+export type VersionsResponse = { items: VersionItem[] };
+export type VersionSide = {
+  total: number;
+  pass: number;
+  fail: number;
+  inconclusive: number;
+  invalid: number;
+  pending_review: number;
+  run_ids: string[];
+  metrics: Record<string, number | null>;
+};
+export type VersionCheckSummary = {
+  check_id: string;
+  baseline: Record<string, number>;
+  current: Record<string, number>;
+};
+export type VersionTaskCompare = {
+  task: TaskKey;
+  title: string;
+  baseline: VersionSide;
+  current: VersionSide;
+  metric_diffs: MetricDiff[];
+  check_summary: VersionCheckSummary[];
+};
+export type VersionComparison = {
+  baseline_version: string;
+  current_version: string;
+  model: string | null;
+  summary: {
+    task_count: number;
+    baseline: VersionSide;
+    current: VersionSide;
+    metric_diffs: MetricDiff[];
+  };
+  tasks: VersionTaskCompare[];
 };
 export type Issue = {
   id: string; title: string; category: "product" | "evaluator" | "env";
@@ -129,4 +253,105 @@ export function useResource<T>(path: string | null, { keepDataOnError = false, r
   const reload = useCallback(() => refresh(g => g + 1), []);
   const accept = useCallback((data: T) => { if (path) setLoaded({ path, data }); }, [path]);
   return { ...(loaded?.path === path ? loaded : undefined), loading: Boolean(path && loaded?.path !== path), refresh: reload, accept };
+}
+
+export type StreamStatus = "idle" | "connecting" | "open" | "fallback" | "done";
+
+export function useRunStream(runId: string, enabled: boolean, onDone?: () => void) {
+  const [state, setState] = useState<{
+    runId: string;
+    status: StreamStatus;
+    live: LiveSummary | null;
+    metrics: RunMetrics | null;
+    milestones: Milestone[] | null;
+    logs: LiveLogEntry[];
+  }>({ runId, status: "idle", live: null, metrics: null, milestones: null, logs: [] });
+
+  const onDoneRef = useRef(onDone);
+  onDoneRef.current = onDone;
+
+  useEffect(() => {
+    setState(prev => (prev.runId === runId ? prev : {
+      runId, status: "idle", live: null, metrics: null, milestones: null, logs: [],
+    }));
+  }, [runId]);
+
+  useEffect(() => {
+    if (!enabled) return;
+    if (typeof EventSource === "undefined") {
+      setState(prev => ({ ...prev, runId, status: "fallback" }));
+      return;
+    }
+
+    let closed = false;
+    setState(prev => ({ ...prev, runId, status: "connecting" }));
+    const source = new EventSource(runUrl(runId, "/stream"));
+
+    const applyState = (raw: string, nextStatus: StreamStatus) => {
+      try {
+        const parsed = JSON.parse(raw) as {
+          live?: LiveSummary | null;
+          metrics?: RunMetrics | null;
+          milestones?: Milestone[] | null;
+        };
+        if (closed) return;
+        setState(prev => ({
+          ...prev,
+          runId,
+          status: nextStatus,
+          live: parsed.live !== undefined ? parsed.live : prev.live,
+          metrics: parsed.metrics !== undefined ? parsed.metrics : prev.metrics,
+          milestones: parsed.milestones !== undefined ? parsed.milestones : prev.milestones,
+        }));
+      } catch {
+        // Ignore malformed SSE payload
+      }
+    };
+
+    source.onopen = () => {
+      if (!closed) setState(prev => (prev.status === "done" ? prev : { ...prev, runId, status: "open" }));
+    };
+    source.addEventListener("snapshot", event => applyState((event as MessageEvent<string>).data, "open"));
+    source.addEventListener("state", event => applyState((event as MessageEvent<string>).data, "open"));
+    source.addEventListener("log", event => {
+      try {
+        const entry = JSON.parse((event as MessageEvent<string>).data) as LiveLogEntry;
+        if (closed || typeof entry?.seq !== "number") return;
+        setState(prev => {
+          if (prev.logs.some(item => item.seq === entry.seq)) return prev;
+          const nextLogs = [...prev.logs, entry];
+          return {
+            ...prev,
+            runId,
+            status: "open",
+            logs: nextLogs.length > 500 ? nextLogs.slice(-500) : nextLogs,
+          };
+        });
+      } catch {
+        // Ignore malformed log frame
+      }
+    });
+    source.addEventListener("done", event => {
+      applyState((event as MessageEvent<string>).data, "done");
+      closed = true;
+      source.close();
+      onDoneRef.current?.();
+    });
+    source.onerror = () => {
+      if (closed) return;
+      closed = true;
+      source.close();
+      setState(prev => (prev.status === "done" ? prev : { ...prev, runId, status: "fallback" }));
+    };
+
+    return () => {
+      closed = true;
+      source.close();
+    };
+  }, [runId, enabled]);
+
+  if (state.runId !== runId) {
+    return { status: "idle" as StreamStatus, live: null, metrics: null, milestones: null, logs: [] as LiveLogEntry[] };
+  }
+  return state;
 }

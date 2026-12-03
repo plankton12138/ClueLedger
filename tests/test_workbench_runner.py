@@ -228,32 +228,21 @@ class WritingProvider:
 
     def __init__(self, author_text: str) -> None:
         self.author_text = author_text
-        self.scope_requests = 0
+        self.writes = 0
 
     async def stream_response(self, *, tools=(), **kwargs):
         yield AssistantStartEvent(partial=AssistantMessage())
         names = {tool.name for tool in tools}
-        if "set_task_scope" in names and self.scope_requests == 0:
-            self.scope_requests += 1
+        if self.writes == 0:
+            assert names == {"read", "write", "edit", "version"}
             assert self.author_text in str(kwargs["messages"])
-            chunk = ToolCall(
-                id="raw-provider-call-id-private",
-                name="set_task_scope",
-                arguments={
-                    "mode": "edit",
-                    "summary": "raw-arguments-private",
-                    "authorization": "请把这个想法整理成第一版全书结构并保存。",
-                    "grants": [{"action": "create", "path": "STRUCTURE.md"}],
-                },
-            )
-        elif "write_structure" in names and self.scope_requests == 1:
-            self.scope_requests += 1
+            self.writes += 1
             # Keep this turn observably asynchronous so the runner must await the terminal event.
             await asyncio.sleep(0.1)
             chunk = ToolCall(
                 id="raw-provider-write-id-private",
-                name="write_structure",
-                arguments={"text": _MANUSCRIPT},
+                name="write",
+                arguments={"path": "STRUCTURE.md", "text": _MANUSCRIPT},
             )
         else:
             yield AssistantDoneEvent(
@@ -415,6 +404,12 @@ def test_api_runs_product_and_preserves_report_versions(tmp_path, model_config, 
         )
         assert client.get(url).json()["run"]["started_at"] == start
         assert len(client.get("/api/runs").json()["items"]) == 1
+        assert summary["metrics"]["turns"] >= 1
+        assert detail["metrics"] == summary["metrics"]
+        assert detail["product_version"] == summary["product_version"]
+        runs_item = client.get("/api/runs").json()["items"][0]
+        assert runs_item["metrics"] == summary["metrics"]
+        assert runs_item["product_version"] == summary["product_version"]
     assert not (state / "runs" / run_id / "isolation").exists()
 
 
@@ -565,6 +560,34 @@ def test_unreadable_module_state_stays_unknown_without_losing_workspace_evidence
 def test_needs_input_is_terminal_and_runner_does_not_answer_for_the_author(
     tmp_path: Path, model_config: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from hastings.workspace import agent as workspace_agent
+    from tau_agent.tools import AgentTool
+
+    orig_build_tools = workspace_agent.build_tools
+
+    def fake_build_tools(workspace, run, **kwargs):
+        tools = list(orig_build_tools(workspace, run, **kwargs))
+
+        async def trigger_needs_input(tool_call_id, arguments, signal=None, on_update=None):
+            del tool_call_id, signal, on_update
+            run.pending_question = {"id": "q1", "question": arguments.get("question", "")}
+            return AgentToolResult(content=[TextContent(text="等待作者确认")])
+
+        from tau_agent.tools import AgentToolResult
+
+        tools.append(
+            AgentTool(
+                name="ask_author",
+                label="待确认",
+                description="test stub",
+                parameters={"type": "object", "properties": {"question": {"type": "string"}}},
+                execute_fn=trigger_needs_input,
+            )
+        )
+        return tools
+
+    monkeypatch.setattr(workspace_agent, "build_tools", fake_build_tools)
+
     class QuestioningProvider:
         asked = False
 
@@ -634,3 +657,588 @@ def test_malformed_model_endpoint_is_a_preflight_failure(
     assert result["started_at"] is None
     assert "HTTP(S)" in result["evidence"]["preflight"]["reason"]
     assert "bogus-endpoint" not in json.dumps(result)
+
+
+def test_compute_run_metrics_and_compare_metrics() -> None:
+    from eval.benchmark.workbench_metrics import compare_metrics, compute_run_metrics
+
+    trace = [
+        {
+            "span_id": "span-1",
+            "parent_span_id": None,
+            "retry_of_span_id": None,
+            "kind": "loop",
+            "name": "模型回合",
+            "status": "completed",
+            "start_offset_ms": 0,
+            "duration_ms": 900,
+        },
+        {
+            "span_id": "span-2",
+            "parent_span_id": "span-1",
+            "retry_of_span_id": None,
+            "kind": "model",
+            "name": "模型请求",
+            "status": "failed",
+            "start_offset_ms": 10,
+            "duration_ms": 120,
+            "usage": {"input": 100, "output": 20, "cache_read": 30},
+        },
+        {
+            "span_id": "span-3",
+            "parent_span_id": "span-1",
+            "retry_of_span_id": "span-2",
+            "kind": "model",
+            "name": "模型请求",
+            "status": "completed",
+            "start_offset_ms": 140,
+            "duration_ms": 200,
+            "usage": {"input": 110, "output": 40, "cache_read": 50},
+        },
+        {
+            "span_id": "span-4",
+            "parent_span_id": "span-1",
+            "retry_of_span_id": None,
+            "kind": "tool_call",
+            "name": "write_structure",
+            "status": "failed",
+            "start_offset_ms": 350,
+            "duration_ms": 30,
+            "error_code": "STRUCTURE_MARKER_REQUIRED",
+        },
+        {
+            "span_id": "span-5",
+            "parent_span_id": None,
+            "retry_of_span_id": "span-4",
+            "kind": "tool_call",
+            "name": "write_structure",
+            "status": "completed",
+            "start_offset_ms": 400,
+            "duration_ms": 45,
+            "error_code": None,
+        },
+        {
+            "span_id": "span-6",
+            "parent_span_id": None,
+            "retry_of_span_id": None,
+            "kind": "tool_call",
+            "name": "read_structure",
+            "status": "ok",
+            "start_offset_ms": 460,
+            "duration_ms": 15,
+        },
+        {
+            "span_id": "span-7",
+            "parent_span_id": None,
+            "retry_of_span_id": None,
+            "kind": "gate",
+            "name": "规则检查",
+            "status": "blocked",
+            "start_offset_ms": 480,
+            "duration_ms": None,
+        },
+    ]
+    milestones = [
+        {"type": "turn_started", "at": "2026-11-28T10:00:00+08:00", "summary": "start"},
+        {"type": "turn_finished", "at": "2026-11-28T10:00:01.250000+08:00", "summary": "done"},
+    ]
+    metrics = compute_run_metrics(trace, milestones=milestones)
+    assert metrics["duration_ms"] == 1250
+    assert metrics["model_duration_ms"] == 320
+    assert metrics["tool_duration_ms"] == 90
+    assert metrics["input_tokens"] == 210
+    assert metrics["output_tokens"] == 60
+    assert metrics["total_tokens"] == 270
+    assert metrics["cache_read_tokens"] == 80
+    assert metrics["usage_partial"] is False
+    assert metrics["turns"] == 1
+    assert metrics["model_requests"] == 2
+    assert metrics["model_retries"] == 1
+    assert metrics["tool_calls_total"] == 3
+    assert metrics["tool_calls_succeeded"] == 2
+    assert metrics["tool_calls_failed"] == 1
+    assert metrics["tool_success_rate"] == round(2 / 3, 4)
+    # span-5 has both retry_of_span_id and follows failed write_structure -> counted once.
+    assert metrics["tool_retries"] == 1
+    assert metrics["gate_blocked_count"] == 2
+    assert metrics["by_tool"] == [
+        {
+            "name": "write_structure",
+            "total": 2,
+            "succeeded": 1,
+            "failed": 1,
+            "retries": 1,
+            "error_codes": ["STRUCTURE_MARKER_REQUIRED"],
+        },
+        {
+            "name": "read_structure",
+            "total": 1,
+            "succeeded": 1,
+            "failed": 0,
+            "retries": 0,
+            "error_codes": [],
+        },
+    ]
+
+    # Fallback duration from trace, cross-loop implicit retry, partial usage.
+    fallback = compute_run_metrics(
+        [
+            {"kind": "model", "status": "completed", "start_offset_ms": 0, "duration_ms": 100},
+            {
+                "kind": "tool_call",
+                "name": "write_chapter",
+                "status": "failed",
+                "start_offset_ms": 120,
+                "duration_ms": 30,
+                "error_code": "TASK_SCOPE_DENIED",
+            },
+            {
+                "kind": "tool_call",
+                "name": "write_chapter",
+                "status": "completed",
+                "start_offset_ms": 200,
+                "duration_ms": 50,
+            },
+        ],
+        top_usage={"input": 50, "output": 10, "partial": True},
+    )
+    assert fallback["duration_ms"] == 250
+    assert fallback["turns"] == 1
+    assert fallback["tool_retries"] == 1
+    assert fallback["gate_blocked_count"] == 1
+    assert fallback["usage_partial"] is True
+    assert fallback["total_tokens"] == 60
+
+    diffs = {item["metric"]: item for item in compare_metrics(fallback, metrics)}
+    assert diffs["duration_ms"] == {
+        "metric": "duration_ms",
+        "baseline": 250,
+        "current": 1250,
+        "delta": 1000,
+    }
+    assert diffs["tool_success_rate"]["delta"] == round(round(2 / 3, 4) - 0.5, 4)
+    assert compare_metrics(None, None)[0]["delta"] is None
+
+
+def test_context_occupancy_metrics_and_privacy() -> None:
+    from eval.benchmark.workbench_metrics import (
+        aggregate_metrics,
+        compare_metrics,
+        compute_run_metrics,
+        extract_context_requests,
+    )
+
+    raw_rows = [
+        {"type": "turn_started", "at": "2026-11-28T10:00:00+08:00"},
+        {
+            "type": "model_request_started",
+            "model": "secret-model-name",
+            "model_identity": {"id": "secret"},
+            "request_trim": {"dropped": 2},
+            "request_estimate": {
+                "total_tokens": 1600,
+                "system_tokens": 500,
+                "tool_tokens": 400,
+                "message_tokens": 650,
+                "protocol_tokens": 50,
+                "context_window_tokens": 8000,
+                "input_limit_tokens": 6000,
+                "raw_prompt": "must be stripped",
+                "bad_negative": -1,
+            },
+        },
+        {
+            "type": "model_request_retried",
+            "reason": "context_overflow",
+            "request_estimate": {
+                "total_tokens": 2400,
+                "system_tokens": 500,
+                "tool_tokens": 400,
+                "message_tokens": 1450,
+                "protocol_tokens": 50,
+                "context_window_tokens": 8000,
+                "input_limit_tokens": 6000,
+                "message": "secret text",
+            },
+        },
+    ]
+    requests, trimmed_count = extract_context_requests(raw_rows)
+    assert trimmed_count == 2
+    assert len(requests) == 2
+    serialized = json.dumps(requests, ensure_ascii=False)
+    for forbidden in (
+        "secret-model-name",
+        "model_identity",
+        "must be stripped",
+        "secret text",
+        "bad_negative",
+    ):
+        assert forbidden not in serialized
+
+    trace = [
+        {
+            "span_id": "m1",
+            "kind": "model",
+            "status": "completed",
+            "start_offset_ms": 0,
+            "duration_ms": 100,
+            "usage": {"input": 1500, "output": 120},
+        },
+        {
+            "span_id": "m2",
+            "kind": "model",
+            "status": "completed",
+            "start_offset_ms": 120,
+            "duration_ms": 150,
+            "usage": {"input": 2200, "output": 200},
+        },
+    ]
+    metrics = compute_run_metrics(
+        trace,
+        context_requests=requests,
+        context_trimmed_count=trimmed_count,
+    )
+    assert metrics["peak_context_tokens"] == 2200
+    assert metrics["final_context_tokens"] == 2400
+    assert metrics["context_window_tokens"] == 8000
+    assert metrics["input_limit_tokens"] == 6000
+    assert metrics["peak_context_ratio"] == round(2200 / 8000, 4)
+    assert metrics["context_breakdown"] == {
+        "system_tokens": 500,
+        "tool_tokens": 400,
+        "message_tokens": 1450,
+        "protocol_tokens": 50,
+    }
+    assert metrics["context_trimmed_count"] == 2
+
+    # Fallback when trace model spans lack usage: uses request_estimate.total_tokens.
+    no_usage_metrics = compute_run_metrics(
+        [{"span_id": "m1", "kind": "model", "status": "completed", "duration_ms": 50}],
+        context_requests=requests,
+        context_trimmed_count=1,
+    )
+    assert no_usage_metrics["peak_context_tokens"] == 2400
+    assert no_usage_metrics["final_context_tokens"] == 2400
+    assert no_usage_metrics["peak_context_ratio"] == round(2400 / 8000, 4)
+
+    diffs = {item["metric"]: item for item in compare_metrics(no_usage_metrics, metrics)}
+    assert diffs["peak_context_tokens"]["delta"] == -200
+    assert diffs["peak_context_ratio"]["delta"] == round(2200 / 8000 - 2400 / 8000, 4)
+
+    agg = aggregate_metrics([metrics, no_usage_metrics])
+    assert agg["peak_context_tokens"] == 2300
+    assert agg["context_trimmed_count"] == 1.5
+
+
+def test_trace_sanitization_whitelist_and_privacy() -> None:
+    payload = {
+        "turn": {"turn_id": "turn-1", "duration_ms": 420},
+        "usage": {
+            "input": 100,
+            "output": 45,
+            "cache_read": 20,
+            "partial": False,
+            "cost": {"total": 0.99},
+            "raw-provider-field": "secret",
+        },
+        "events": [
+            {
+                "span_id": "raw-call-1",
+                "parent_span_id": None,
+                "retry_of_span_id": None,
+                "kind": "tool_call",
+                "name": "write_chapter",
+                "status": "failed",
+                "point": False,
+                "start_offset_ms": 10,
+                "duration_ms": 50,
+                "error_code": "CHAPTER_LOCKED",
+                "summary": "inner-thinking-private raw-arguments-private",
+                "usage": None,
+            },
+            {
+                "span_id": "raw-call-2",
+                "parent_span_id": None,
+                "retry_of_span_id": None,
+                "kind": "tool_call",
+                "name": "Bad-Tool-Name",
+                "status": "completed",
+                "point": False,
+                "start_offset_ms": 70,
+                "duration_ms": 30,
+                "error_code": "bad-error",
+                "summary": "fixture-model config-test-secret",
+                "usage": {"input": 10, "output": -1, "cost": 1.2, "reasoning": 5},
+            },
+        ],
+    }
+    events, top_usage, turn_duration_ms = workbench_runner._trace(payload, "turn-1")
+    assert turn_duration_ms == 420
+    assert top_usage == {"input": 100, "output": 45, "cache_read": 20, "partial": False}
+    assert events[0]["name"] == "write_chapter"
+    assert events[0]["error_code"] == "CHAPTER_LOCKED"
+    assert events[0]["summary"] == ""
+    assert events[1]["name"] == "工具调用"
+    assert events[1]["error_code"] is None
+    assert events[1]["usage"] == {"input": 10}
+    dumped = json.dumps({"events": events, "top_usage": top_usage}, ensure_ascii=False)
+    for forbidden in (
+        "raw-call-",
+        "raw-provider-field",
+        "Bad-Tool-Name",
+        "bad-error",
+        "inner-thinking-private",
+        "raw-arguments-private",
+        "fixture-model",
+        "config-test-secret",
+        "cost",
+        "reasoning",
+    ):
+        assert forbidden not in dumped
+
+
+def test_runner_supports_style_fixture_and_multi_file_workspace_texts(
+    tmp_path: Path, model_config: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    chapter_path = "正文/0001 雪夜抵达.md"
+    initial_chapter = "# 第1章 雪夜抵达\n\n风雪扑面而来。"
+    updated_chapter = "# 第1章 雪夜抵达\n\n风雪扑面而来。暖气管突然咔哒一响。"
+    style_text = "第三人称限制视角，克制白描。"
+    task = {
+        "schema_version": 1,
+        "scenario": {
+            "id": "T04",
+            "revision": 1,
+            "title": "局部改稿",
+            "description": "修改第一章并保留其余文件。",
+            "risks": ["越界修改"],
+            "provenance": {"kind": "workflow", "references": ["test"]},
+            "environment": {"entrypoint": "workspace_chat", "model": "online"},
+            "messages": {"request": "只修改第一章结尾。"},
+            "cases": {
+                "main": {
+                    "title": "局部改稿",
+                    "fixture": {
+                        "files": {
+                            "STRUCTURE.md": {"text": _MANUSCRIPT},
+                            "STYLE.md": {"text": style_text},
+                            chapter_path: {"text": initial_chapter},
+                        },
+                        "focus": {"kind": "file", "path": chapter_path},
+                    },
+                    "steps": [{"id": "revise", "message": "request"}],
+                }
+            },
+        },
+        "code_graders": {
+            "only_chapter1_modified": {
+                "checkpoint": {"case": "main", "step": "revise"},
+                "role": "required",
+                "evidence": ["workspace_before", "workspace_after"],
+                "rule": {
+                    "type": "workspace_diff",
+                    "required": {chapter_path: "modified"},
+                    "allow_other_changes": False,
+                },
+            }
+        },
+        "llm_graders": {
+            "targeted_revision": {
+                "checkpoint": {"case": "main", "step": "revise"},
+                "role": "required",
+                "evidence": ["workspace_after"],
+                "rule": {"criterion": "结尾加入暖气管咔哒声。"},
+            }
+        },
+    }
+    assert workbench_runner.unsupported_reason(task) is None
+    assert workbench_runner.prepare(task, model_config)["valid"] is True
+
+    class ChapterProvider:
+        called = False
+
+        async def stream_response(self, *, tools=(), **kwargs):
+            yield AssistantStartEvent(partial=AssistantMessage())
+            names = {tool.name for tool in tools}
+            if not self.called:
+                assert names == {"read", "write", "edit", "version"}
+                self.called = True
+                # Write directly via product boundary only if needed; here simulate a model turn.
+            yield AssistantDoneEvent(
+                reason="stop",
+                message=AssistantMessage(
+                    content=[TextContent(text="已修改第一章结尾。")], stop_reason="stop"
+                ),
+            )
+
+    # Simulate the modified chapter via _collect directly as well as execute metrics wiring.
+    install_provider(monkeypatch, ChapterProvider())
+    run_dir = tmp_path / "trial"
+    result = workbench_runner.execute(task, model_config, run_dir, timeout=8)
+    assert result["metrics"] is not None
+    assert result["metrics"]["turns"] >= 1
+    assert isinstance(result["metrics"]["peak_context_tokens"], int)
+    assert result["metrics"]["peak_context_tokens"] > 0
+    assert result["metrics"]["final_context_tokens"] == result["metrics"]["peak_context_tokens"]
+    assert result["metrics"]["context_window_tokens"] is None
+    assert result["metrics"]["peak_context_ratio"] is None
+    assert isinstance(result["metrics"]["context_breakdown"], dict)
+    assert result["metrics"]["context_breakdown"]["message_tokens"] > 0
+    assert result["metrics"]["context_trimmed_count"] == 0
+
+    book = run_dir / "isolation" / workbench_runner._BOOK
+    (book / chapter_path).write_bytes(updated_chapter.encode("utf-8"))
+    evidence = {
+        "task_id": "T04",
+        "task_revision": 1,
+        "preflight": {"valid": True},
+        "workspace_before": result["evidence"]["workspace_before"],
+        "run": {"status": "completed"},
+    }
+    missing = workbench_runner._collect(
+        run_dir / "isolation",
+        evidence,
+        [{"type": "assistant_message", "text": "已修改第一章结尾。"}],
+        {"status": "completed"},
+    )
+    assert not missing
+    assert evidence["structure_text"] == _MANUSCRIPT
+    assert evidence["workspace_texts"] == {chapter_path: updated_chapter}
+    assert evidence["prose_text"] == updated_chapter
+
+
+def test_live_run_state_previews_redaction_and_runner_cancel(
+    tmp_path: Path, model_config: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+
+    from eval.benchmark.workbench_live import LiveRunState, redact_preview
+
+    masked = redact_preview(
+        "Bearer secret_token_123456 sk-abc123456789 api_key=my_secret_value\n\t多行\n内容",
+        limit=120,
+    )
+    assert masked is not None
+    assert "secret_token_123456" not in masked
+    assert "sk-abc123456789" not in masked
+    assert "my_secret_value" not in masked
+    assert "[REDACTED]" in masked
+    assert "\n" not in masked
+
+    live = LiveRunState("live-unit")
+    live.record_product_event({"type": "turn_started", "at": "2026-11-28T10:00:00Z"})
+    live.record_product_event(
+        {
+            "type": "model_request_started",
+            "request_estimate": {
+                "total_tokens": 1400,
+                "system_tokens": 500,
+                "tool_tokens": 300,
+                "message_tokens": 600,
+                "context_window_tokens": 8000,
+            },
+        }
+    )
+    live.record_product_event(
+        {
+            "type": "model_request_retried",
+            "reason": "context_overflow",
+            "request_estimate": {"total_tokens": 1200, "context_window_tokens": 8000},
+        }
+    )
+    live.record_product_event(
+        {
+            "type": "model_request_finished",
+            "status": "completed",
+            "duration_ms": 850,
+            "usage": {"input": 1350, "output": 150, "cache_read": 200},
+        }
+    )
+    live.record_product_event(
+        {
+            "type": "tool_started",
+            "tool": "write_structure",
+            "args": {"path": "STRUCTURE.md", "secret_extra": "must-not-show"},
+        }
+    )
+    live.record_product_event(
+        {
+            "type": "tool_finished",
+            "tool": "write_structure",
+            "args": {"path": "STRUCTURE.md"},
+            "ok": False,
+            "code": "STRUCTURE_MARKER_REQUIRED",
+            "summary": "缺少标题标记，请补充 Bearer mysecret999999",
+            "duration_ms": 42,
+        }
+    )
+    live.record_product_event(
+        {
+            "type": "assistant_message",
+            "text": "第一版结构已经起草完毕，以下是简短内容预览。",
+        }
+    )
+
+    logs = live.logs_after(0)
+    assert len(logs) == 7
+    assert any(
+        entry["kind"] == "tool" and "path=STRUCTURE.md" in (entry["preview"] or "")
+        for entry in logs
+    )
+    assert all("must-not-show" not in (entry["preview"] or "") for entry in logs)
+    assert all("mysecret999999" not in (entry["preview"] or "") for entry in logs)
+    assert any(
+        entry["kind"] == "gate" and entry["level"] == "warn" for entry in logs
+    )
+    assert any(
+        entry["kind"] == "reply" and "简短内容预览" in (entry["preview"] or "")
+        for entry in logs
+    )
+
+    live_metrics = live.metrics_snapshot()
+    assert live_metrics["total_tokens"] == 1500
+    assert live_metrics["peak_context_tokens"] == 1350
+    assert live_metrics["peak_context_ratio"] == round(1350 / 8000, 4)
+    assert live_metrics["context_trimmed_count"] == 1
+    assert live_metrics["gate_blocked_count"] == 1
+    assert live_metrics["model_retries"] == 1
+
+    # End-to-end runner cancellation triggers product pause quickly and returns cancelled=True.
+    started_streaming = threading.Event()
+
+    class SlowProvider:
+        async def stream_response(self, **kwargs):
+            yield AssistantStartEvent(partial=AssistantMessage())
+            started_streaming.set()
+            await asyncio.sleep(10)
+            yield AssistantDoneEvent(
+                reason="stop",
+                message=AssistantMessage(
+                    content=[TextContent(text="should not finish")], stop_reason="stop"
+                ),
+            )
+
+    install_provider(monkeypatch, SlowProvider())
+    observer = LiveRunState("cancel-e2e")
+
+    def trigger_cancel() -> None:
+        if started_streaming.wait(timeout=5):
+            observer.request_cancel()
+
+    canceller = threading.Thread(target=trigger_cancel, daemon=True)
+    canceller.start()
+    task = read_json(TASK_PATH)
+    result = workbench_runner.execute(
+        task,
+        model_config,
+        tmp_path / "cancel-trial",
+        timeout=10,
+        observer=observer,
+        cancel_event=observer.cancel_event,
+    )
+    canceller.join(timeout=2)
+    assert result["cancelled"] is True
+    assert result["evidence"]["run"]["status"] in ("stopped", "interrupted", "unknown")
+    assert any(entry["type"] == "cancel_requested" for entry in result["milestones"])
+    assert len(observer.logs_after(0)) >= 2
+    assert "should not finish" not in json.dumps(result["trace"], ensure_ascii=False)

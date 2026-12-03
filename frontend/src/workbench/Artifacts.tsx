@@ -9,7 +9,7 @@ import { Data, displayDate, Notice } from "./ui";
 
 export const evidenceLabels: Record<string, string> = {
   author_message: "作者原话", workspace_before: "运行前文件快照", workspace_after: "运行后文件快照",
-  modules_after: "模块库与作品绑定", structure_text: "实际保存的 STRUCTURE.md", prose_text: "实际保存的正文",
+  workspace_texts: "变更受管文件全文", modules_after: "模块库与作品绑定", structure_text: "实际保存的 STRUCTURE.md", prose_text: "实际保存的正文",
   assistant_reply: "Agent 当轮公开回复", execution_error: "执行错误", preflight: "预检记录",
 };
 
@@ -99,15 +99,6 @@ export function UnifiedTimeline({ detail, onlyIssues, focusId }: {
   const [span, setSpan] = useState(focusId ?? "");
   const selected = events.find(event => event.span_id === span || event.start_event_id === focusId || event.finish_event_id === focusId);
   const parentLoop = response.data?.events.find(event => event.span_id === selected?.parent_span_id && event.kind === "loop");
-  const trace: TurnTrace | null = response.data ? {
-    events,
-    range_ms: Math.max(0, ...response.data.events.map(event => (event.start_offset_ms ?? 0) + (event.duration_ms ?? 0))),
-    turn: {
-      turn_id: detail.run.turn_id ?? "", seq: 0, text: "归档 Agent 执行", status: detail.run.execution_status,
-      duration_ms: null, started_at: detail.run.started_at ?? "", finished_at: null, trace_available: true,
-    },
-    cursor: "", usage: { input: null, output: null, partial: false },
-  } : null;
   return <div className="wb-stack">
     <div className="wb-rail">
       {milestones.map((node, index) => {
@@ -127,7 +118,7 @@ export function UnifiedTimeline({ detail, onlyIssues, focusId }: {
     </div>
     <Notice {...response} />
     {response.error && <button type="button" className="wb-fit" onClick={response.refresh}>重试读取 Trace</button>}
-    {trace && events.length > 0 && <AgentLane archive={response.data!} detail={detail} onlyIssues={onlyIssues} initial={selected} span={span} setSpan={setSpan} parentLoop={parentLoop?.span_id} />}
+    {response.data && events.length > 0 && <AgentLane archive={response.data} detail={detail} onlyIssues={onlyIssues} initial={selected} span={span} setSpan={setSpan} parentLoop={parentLoop?.span_id} />}
     {!milestones.length && !response.loading && !(events.length) && <p className="muted">{onlyIssues ? "没有已记录的问题节点。" : "未记录评测流程或 Agent Trace。"}</p>}
   </div>;
 }
@@ -138,14 +129,20 @@ function AgentLane({ archive, detail, onlyIssues, initial, span, setSpan, parent
 }) {
   const visible = onlyIssues ? archive.events.filter(isIssue) : archive.events;
   const selected = visible.find(event => event.span_id === span) ?? initial;
+  const metrics = detail.metrics ?? detail.run.metrics;
   const trace: TurnTrace = {
     events: visible,
     range_ms: Math.max(0, ...archive.events.map(event => (event.start_offset_ms ?? 0) + (event.duration_ms ?? 0))),
     turn: {
       turn_id: detail.run.turn_id ?? "", seq: 0, text: "归档 Agent 执行", status: detail.run.execution_status,
-      duration_ms: null, started_at: detail.run.started_at ?? "", finished_at: null, trace_available: true,
+      duration_ms: metrics?.duration_ms ?? null, started_at: detail.run.started_at ?? "", finished_at: null, trace_available: true,
     },
-    cursor: "", usage: { input: null, output: null, partial: false },
+    cursor: "",
+    usage: {
+      input: metrics?.input_tokens ?? null,
+      output: metrics?.output_tokens ?? null,
+      partial: metrics?.usage_partial ?? false,
+    },
   };
   if (!visible.length) return null;
   const records = selected ? [...new Set([selected.start_event_id, selected.finish_event_id])]

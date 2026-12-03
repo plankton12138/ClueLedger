@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
+from eval.benchmark.workbench_metrics import sanitize_usage
+
 JsonObject = dict[str, Any]
 EVIDENCE_KEYS = {
     "task_id",
@@ -12,6 +14,7 @@ EVIDENCE_KEYS = {
     "preflight",
     "workspace_before",
     "workspace_after",
+    "workspace_texts",
     "chapters_after",
     "modules_after",
     "structure_text",
@@ -75,8 +78,14 @@ def trace_view(rows: list[JsonObject]) -> JsonObject:
             "finish_event_id",
             "retry_of_span_id",
         }
+        events: list[JsonObject] = []
+        for row in rows:
+            item = {k: v for k, v in row.items() if k in keys}
+            if "usage" in item:
+                item["usage"] = sanitize_usage(item["usage"])
+            events.append(item)
         return {
-            "events": [{k: v for k, v in row.items() if k in keys} for row in rows],
+            "events": events,
             "details": {},
         }
     ordered = sorted(
@@ -109,7 +118,11 @@ def trace_view(rows: list[JsonObject]) -> JsonObject:
             continue
         event_id = str(raw.get("event_id") or raw.get("seq") or position)
         current_at = _instant(raw["at"])
-        delay = ((current_at - started).total_seconds() * 1000) if current_at and started else None
+        delay = (
+            round((current_at - started).total_seconds() * 1000)
+            if current_at and started
+            else None
+        )
         name = str(
             raw.get("tool") or raw.get("path") or ("模型请求" if kind == "model" else event_type)
         )
@@ -127,12 +140,13 @@ def trace_view(rows: list[JsonObject]) -> JsonObject:
             first.update(
                 finish_event_id=event_id,
                 finished_at=raw["at"],
-                duration_ms=(current_at - begin).total_seconds() * 1000
+                duration_ms=round((current_at - begin).total_seconds() * 1000)
                 if current_at and begin
                 else None,
                 status=status,
                 error_code=code,
                 summary=str(code or ""),
+                usage=sanitize_usage(raw.get("usage")) if kind == "model" else None,
             )
             if status == "failed" and kind == "tool_call":
                 previous_failed[name] = first["span_id"]

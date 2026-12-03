@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { BookOpenText, Clock3, CreditCard, LayoutGrid, LogOut, Settings, UserRound } from "lucide-react";
+import { BookOpenText, Clock3, CreditCard, LogOut, Settings, UserRound } from "lucide-react";
 import { pageHash, navigate, type AppPage, type WorkspacePage } from "../../state/navigation";
 import { usePagePositions } from "../../state/pagePositions";
 import { useLayoutStore } from "../../state/layout";
@@ -23,8 +23,6 @@ function WorkspaceNavigation({ page, workspaceId }: { page: AppPage | null; work
       ? <a className="ui-nav-link" href={pageHash(writing)} aria-current={writingActive ? "page" : undefined}>
         <BookOpenText size={15} strokeWidth={1.8} aria-hidden="true" />写作</a>
       : <span aria-disabled="true"><BookOpenText size={15} strokeWidth={1.8} aria-hidden="true" />写作</span>}
-    <a className="ui-nav-link" href={pageHash({ kind: "library", workspaceContextId: workspaceId ?? undefined })} aria-current={page?.kind === "library" ? "page" : undefined}>
-      <LayoutGrid size={15} strokeWidth={1.8} aria-hidden="true" />模块库</a>
   </nav>;
 }
 

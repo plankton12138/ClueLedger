@@ -117,7 +117,8 @@ def test_import_requires_bound_per_check_review(tmp_path, task, evidence):
     [
         [],
         {"structure_saved": {"verdict": "pass", "reason": "Not a human check."}},
-        {"usable_structure": {"verdict": "pass", "reason": " "}},
+        {"usable_structure": {"verdict": "maybe", "reason": "Invalid verdict."}},
+        {"usable_structure": {"verdict": "pass", "reason": 123}},
         {"author_decisions_deferred": {"verdict": "pass", "reason": "Missing reply."}},
     ],
 )
@@ -131,6 +132,26 @@ def test_review_rejects_bad_or_unavailable_checks_without_publishing(
         store.review("trial-a", task, packet["evidence_sha256"], checks)
     assert store.current("trial-a") == packet
     assert store.versions("trial-a")["report_versions"] == [packet["report_version"]]
+
+
+def test_review_accepts_optional_empty_or_omitted_reason(tmp_path, task, evidence):
+    store = Store(tmp_path)
+    packet = store.append("trial-a", task, evidence)
+    reviewed = store.review(
+        "trial-a",
+        task,
+        packet["evidence_sha256"],
+        {
+            "usable_structure": {"verdict": "pass", "reason": "   "},
+            "author_decisions_deferred": {"verdict": "pass"},
+        },
+    )
+    assert reviewed["review_status"] == "partial"
+    rows = {row["check_id"]: row for row in reviewed["report"]["checks"]}
+    assert rows["usable_structure"]["verdict"] == "pass"
+    assert rows["usable_structure"]["reason"] == ""
+    assert rows["author_decisions_deferred"]["verdict"] == "pass"
+    assert rows["author_decisions_deferred"]["reason"] == ""
 
 
 def test_invalid_run_review_is_not_applicable(tmp_path, task, evidence):

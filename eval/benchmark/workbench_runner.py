@@ -1,19 +1,31 @@
 """Run supported single-turn tasks through the isolated product workspace chat API."""
 
+from __future__ import annotations
+
 import hashlib
 import hmac
 import json
 import math
 import re
 import stat
+import threading
 import time
 from collections.abc import Callable
 from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path, PureWindowsPath
 from tempfile import TemporaryDirectory
+from typing import TYPE_CHECKING
 
 from eval.benchmark.evaluate import SUPPORTED_CODE_RULES, JsonObject
+from eval.benchmark.workbench_metrics import (
+    compute_run_metrics,
+    extract_context_requests,
+    sanitize_usage,
+)
+
+if TYPE_CHECKING:
+    from eval.benchmark.workbench_live import LiveRunState
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from httpx import URL, InvalidURL, Response
@@ -30,9 +42,10 @@ from hastings.server.file_app import (
 )
 from hastings.server.model_connections import ModelConnectionService
 from hastings.server.provider_config import DEFAULT_CONFIG_PATH
-from hastings.workspace.files import STRUCTURE_PATH, has_chapter_content, is_managed_path
+from hastings.workspace.files import BODY_DIR, STRUCTURE_PATH, has_chapter_content, is_managed_path
 from hastings.workspace.module_assembly import ASSEMBLY_PATH, AssemblyStore
 from hastings.workspace.state import RecentWorkspaces
+from hastings.workspace.style_io import STYLE_PATH
 
 _WORKSPACES = "/api/file-workspaces"
 _BOOK = "work"
@@ -49,7 +62,10 @@ _TRACE_LABELS = {
     "write": "文件变更",
     "reply": "助手回复",
 }
-_TRACE_TOOLS = ("set_task_scope", "read_structure", "write_structure", "ask_author")
+_TOOL_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
+_ERROR_CODE = re.compile(r"[A-Z][A-Z0-9_]{1,63}")
+_MAX_WORKSPACE_TEXTS = 20
+_MAX_TEXT_BYTES = 512 * 1024
 _TRACE_STATUSES = _TERMINAL + (
     "running",
     "recovered",
@@ -57,11 +73,6 @@ _TRACE_STATUSES = _TERMINAL + (
     "passed",
     "blocked",
     "truncated",
-)
-_TRACE_ERRORS = _PROVIDER_ERRORS + (
-    "STRUCTURE_MARKER_REQUIRED",
-    "STRUCTURE_BUDGET_CONFLICT",
-    "TASK_SCOPE_REQUIRED_CONFLICT",
 )
 
 
@@ -85,6 +96,10 @@ class _ReadOnlyCredentials:
         raise PermissionError("Benchmark credentials are read-only.")
 
 
+def _is_allowed_workspace_path(path: str) -> bool:
+    return is_managed_path(path) or path == STYLE_PATH
+
+
 def _opening_step(task: JsonObject) -> tuple[str, str, str]:
     """Resolve supported execution capabilities before touching a fixture or model."""
     try:
@@ -105,17 +120,18 @@ def _opening_step(task: JsonObject) -> tuple[str, str, str]:
         step = case["steps"][0]
         checkpoint = {"case": case_id, "step": step["id"]}
         code_checks = task["code_graders"].values()
-        structure_available = False
+        workspace_available = False
         for check in code_checks:
             rule = check["rule"]
             kind = rule["type"]
             if kind not in SUPPORTED_CODE_RULES:
                 raise _Unavailable(f"评测器尚不支持自动判据 {kind}。")
             if kind == "workspace_diff":
-                structure_available |= rule["required"].get(STRUCTURE_PATH) in (
-                    "created",
-                    "modified",
+                workspace_available |= any(
+                    change in ("created", "modified") for change in rule["required"].values()
                 )
+            elif kind == "chapter_saved":
+                workspace_available = True
         checks = [*code_checks, *task["llm_graders"].values()]
         if not any(check["role"] == "required" for check in checks) or any(
             check["checkpoint"] != checkpoint for check in checks
@@ -123,10 +139,10 @@ def _opening_step(task: JsonObject) -> tuple[str, str, str]:
             raise _Unavailable("判据必须对应唯一的运行步骤，且至少有一条必过项。")
         if any("turn_trace" in check["evidence"] for check in checks):
             raise _Unavailable("Runner 可归档 Trace，但评测器尚不能把它用作判据证据。")
-        if not structure_available and any(
+        if not workspace_available and any(
             "workspace_after" in check["evidence"] for check in task["llm_graders"].values()
         ):
-            raise _Unavailable("文件语义判定目前仅支持已声明写入的 STRUCTURE.md。")
+            raise _Unavailable("文件语义判定目前仅支持已声明写入的受管文件。")
         author_text = scenario["messages"][step["message"]]
         if not isinstance(author_text, str) or not author_text.strip():
             raise ValueError("empty message")
@@ -143,7 +159,7 @@ def _fixture(task: JsonObject, case_id: str) -> tuple[dict[str, bytes], str | No
         for path, source in definition["files"].items():
             parts = path.split("/")
             if (
-                not is_managed_path(path)
+                not _is_allowed_workspace_path(path)
                 or _BAD_PATH.search(path)
                 or any(
                     part in ("", ".", "..")
@@ -395,13 +411,19 @@ def _event_id(value: object) -> str | None:
     return value if isinstance(value, str) and re.fullmatch(r"[a-f0-9]{32}", value) else None
 
 
-def _trace(payload: JsonObject, turn_id: str) -> list[JsonObject]:
+def _sanitize_usage(raw: object, *, allow_partial: bool = False) -> JsonObject | None:
+    return sanitize_usage(raw, allow_partial=allow_partial)
+
+
+def _trace(
+    payload: JsonObject, turn_id: str
+) -> tuple[list[JsonObject], JsonObject | None, int | None]:
     if payload["turn"]["turn_id"] != turn_id:
         raise ValueError("Unexpected product trace turn.")
     events = [row for row in payload["events"] if row.get("kind") in _TRACE_LABELS]
     # Product span IDs can contain provider-supplied tool call IDs. Keep linkage, not those IDs.
     ids = {row["span_id"]: f"span-{index}" for index, row in enumerate(events, 1)}
-    return [
+    sanitized = [
         {
             "span_id": ids[row["span_id"]],
             "parent_span_id": ids.get(row.get("parent_span_id")),
@@ -409,7 +431,9 @@ def _trace(payload: JsonObject, turn_id: str) -> list[JsonObject]:
             "kind": row["kind"],
             "name": (
                 row["name"]
-                if row["kind"] == "tool_call" and row.get("name") in _TRACE_TOOLS
+                if row["kind"] == "tool_call"
+                and isinstance(row.get("name"), str)
+                and _TOOL_NAME.fullmatch(row["name"])
                 else _TRACE_LABELS[row["kind"]]
             ),
             "status": row["status"] if row.get("status") in _TRACE_STATUSES else "unknown",
@@ -420,30 +444,71 @@ def _trace(payload: JsonObject, turn_id: str) -> list[JsonObject]:
             "finished_at": _iso(row.get("finished_at")),
             "start_event_id": _event_id(row.get("start_event_id")),
             "finish_event_id": _event_id(row.get("finish_event_id")),
-            "error_code": row["error_code"] if row.get("error_code") in _TRACE_ERRORS else None,
+            "error_code": (
+                row["error_code"]
+                if isinstance(row.get("error_code"), str)
+                and _ERROR_CODE.fullmatch(row["error_code"])
+                else None
+            ),
             "summary": "",
-            "usage": None,
+            "usage": _sanitize_usage(row.get("usage")),
         }
         for row in events
     ]
+    top_usage = _sanitize_usage(payload.get("usage"), allow_partial=True)
+    turn_duration_ms = _count(payload["turn"].get("duration_ms"))
+    return sanitized, top_usage, turn_duration_ms
 
 
 def _await_terminal(
-    client: TestClient, conversation: str, turn_id: str, deadline: float
+    client: TestClient,
+    conversation: str,
+    turn_id: str,
+    deadline: float,
+    *,
+    on_event: Callable[[JsonObject], None] | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> tuple[list[JsonObject], JsonObject] | None:
+    rows: list[JsonObject] = []
+    seen_seqs: set[int] = set()
+    last_seq: int | None = None
     while True:
-        rows = [
-            row
-            for row in _json(client.get(conversation + "/messages"))["events"]
-            if row.get("turn_id") == turn_id
-        ]
+        if cancel_event is not None and cancel_event.is_set():
+            return None
+        params = {"after": last_seq} if last_seq is not None else None
+        payload = _json(client.get(conversation + "/messages", params=params))
+        raw_events = payload.get("events") or []
+        if isinstance(payload.get("last_seq"), int):
+            last_seq = payload["last_seq"]
+        for row in raw_events:
+            if not isinstance(row, dict):
+                continue
+            seq = row.get("seq")
+            if isinstance(seq, int):
+                if seq in seen_seqs:
+                    continue
+                seen_seqs.add(seq)
+                if last_seq is None or seq > last_seq:
+                    last_seq = seq
+            if row.get("turn_id") != turn_id:
+                continue
+            rows.append(row)
+            if on_event is not None:
+                with suppress(Exception):
+                    on_event(row)
         terminal = next((row for row in reversed(rows) if row.get("type") == "run_finished"), None)
         if terminal is not None and terminal.get("status") in _TERMINAL:
             return rows, terminal
+        if cancel_event is not None and cancel_event.is_set():
+            return None
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             return None
-        time.sleep(min(0.1, remaining))
+        if cancel_event is not None:
+            if cancel_event.wait(min(0.1, remaining)):
+                return None
+        else:
+            time.sleep(min(0.1, remaining))
 
 
 def _start_turn(
@@ -502,6 +567,35 @@ def _collect(
                 evidence["structure_text"] = structure.decode("utf-8")
             except UnicodeError:
                 missing.append("structure_text")
+        before = evidence.get("workspace_before")
+        before_map = before if isinstance(before, dict) else {}
+        workspace_texts: dict[str, str] = {}
+        for path, digest in after.items():
+            if len(workspace_texts) >= _MAX_WORKSPACE_TEXTS:
+                break
+            if not _is_allowed_workspace_path(path):
+                continue
+            previous = before_map.get(path)
+            if isinstance(previous, str) and previous.lower() == digest.lower():
+                continue
+            try:
+                data = (book / path).read_bytes()
+                if len(data) > _MAX_TEXT_BYTES:
+                    continue
+                if hashlib.sha256(data).hexdigest() != digest.lower():
+                    continue
+                workspace_texts[path] = data.decode("utf-8")
+            except (OSError, UnicodeError):
+                continue
+        if workspace_texts:
+            evidence["workspace_texts"] = workspace_texts
+            prose_prefix = f"{BODY_DIR}/"
+            first_prose = next(
+                (text for path, text in workspace_texts.items() if path.startswith(prose_prefix)),
+                None,
+            )
+            if first_prose is not None:
+                evidence["prose_text"] = first_prose
 
     modules = {}
     readers: tuple[tuple[str, Callable[[], list[str]]], ...] = (
@@ -563,6 +657,8 @@ def execute(
     *,
     timeout: float = 170,
     approval: tuple[bytes, str] | None = None,
+    observer: LiveRunState | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> JsonObject:
     """Execute one turn and return the capture without writing an evidence archive.
 
@@ -584,11 +680,18 @@ def execute(
         "trace": [],
         "milestones": milestones,
         "started_at": None,
+        "metrics": None,
+        "cancelled": False,
     }
 
     def mark(kind: str, summary: str, at: str | None = None) -> None:
-        milestones.append({"at": at or _now(), "type": kind, "summary": summary})
+        entry = {"at": at or _now(), "type": kind, "summary": summary}
+        milestones.append(entry)
+        if observer is not None:
+            observer.record_milestone(entry)
 
+    if observer is not None:
+        observer.set_phase("preflight", "正在校验任务初态、模型配置与隔离目录…")
     mark("preflight_started", "Checking task, model selection, and isolated work fixture.")
     approved = False
     try:
@@ -621,6 +724,11 @@ def execute(
                 "preflight_passed",
                 "Verified task fixture, empty conversation, and empty module library.",
             )
+            if cancel_event is not None and cancel_event.is_set():
+                result["cancelled"] = True
+                run["status"] = "stopped"
+                mark("cancelled", "Run cancelled before starting the product turn.")
+                return result
             try:
                 conversation, operation_id, started_at = _start_turn(
                     client,
@@ -637,42 +745,80 @@ def execute(
             evidence["author_message"] = author_text
             result["started_at"] = started_at
             mark("turn_started", "Product accepted the single author message.", started_at)
+            if observer is not None:
+                observer.set_phase("running", "产品回合已受理，等待模型与工具响应…")
             turn_id = run["turn_id"]
+            on_event = observer.record_product_event if observer is not None else None
             try:
-                capture = _await_terminal(client, conversation, turn_id, time.monotonic() + timeout)
+                capture = _await_terminal(
+                    client,
+                    conversation,
+                    turn_id,
+                    time.monotonic() + timeout,
+                    on_event=on_event,
+                    cancel_event=cancel_event,
+                )
             except Exception:
                 capture = None
                 mark("terminal_unavailable", "Cannot read terminal conversation evidence.")
             else:
                 if capture is None:
-                    mark("timed_out", "Timed out waiting for the product turn terminal event.")
+                    if cancel_event is not None and cancel_event.is_set():
+                        result["cancelled"] = True
+                        mark("cancel_requested", "Cancellation requested; stopping product turn.")
+                    else:
+                        mark("timed_out", "Timed out waiting for the product turn terminal event.")
 
             if capture is None:
-                run["status"] = "unknown"
+                run["status"] = "stopped" if result["cancelled"] else "unknown"
                 # Revoke writes and cancel the provider using the product control route.
                 with suppress(Exception):
                     _json(
                         client.post(
                             f"/api/operations/{operation_id}/pause",
                             json={
-                                "request_key": "benchmark-stop-incomplete",
+                                "request_key": (
+                                    "benchmark-cancel-run"
+                                    if result["cancelled"]
+                                    else "benchmark-stop-incomplete"
+                                ),
                             },
                         )
                     )
-                    mark(
-                        "pause_requested", "Requested product pause after losing terminal evidence."
+                    if not result["cancelled"]:
+                        mark(
+                            "pause_requested",
+                            "Requested product pause after losing terminal evidence.",
+                        )
+                    drained = _await_terminal(
+                        client,
+                        conversation,
+                        turn_id,
+                        time.monotonic() + 2,
+                        on_event=on_event,
                     )
-                    drained = _await_terminal(client, conversation, turn_id, time.monotonic() + 2)
                     if drained is not None:
                         rows, terminal = drained
-                        if terminal["status"] not in ("stopped", "interrupted"):
+                        if not result["cancelled"] and terminal["status"] not in (
+                            "stopped",
+                            "interrupted",
+                        ):
                             capture = rows, terminal
                         else:
                             run["status"] = terminal["status"]
-                            mark("turn_finished", f"Product terminal status: {terminal['status']}.")
+                            mark(
+                                "turn_finished",
+                                f"Product terminal status: {terminal['status']}.",
+                                _iso(terminal.get("at")),
+                            )
 
+            if observer is not None:
+                observer.set_phase("collecting", "正在采集作品快照、证据与 Trace…")
+            context_requests: list[JsonObject] = []
+            context_trimmed_count = 0
             if capture is not None:
                 rows, terminal = capture
+                context_requests, context_trimmed_count = extract_context_requests(rows)
                 started = next((row for row in rows if row.get("type") == "turn_started"), {})
                 result["started_at"] = _iso(started.get("at")) or started_at
                 mark(
@@ -691,12 +837,32 @@ def execute(
                     if missing
                     else "Captured saved work, module state, and public reply.",
                 )
+            elif result["cancelled"]:
+                with suppress(Exception):
+                    all_rows = [
+                        row
+                        for row in _json(client.get(conversation + "/messages")).get("events", [])
+                        if isinstance(row, dict) and row.get("turn_id") == turn_id
+                    ]
+                    context_requests, context_trimmed_count = extract_context_requests(all_rows)
+                    _collect(root, evidence, all_rows, {"status": run["status"]})
+            top_usage: JsonObject | None = None
+            turn_duration_ms: int | None = None
             try:
-                result["trace"] = _trace(
+                events, top_usage, turn_duration_ms = _trace(
                     _json(client.get(f"{conversation}/turns/{turn_id}/trace")), turn_id
                 )
+                result["trace"] = events
             except Exception:
                 mark("trace_unavailable", "Product Turn Trace could not be captured.")
+            result["metrics"] = compute_run_metrics(
+                result["trace"],
+                turn_duration_ms=turn_duration_ms,
+                top_usage=top_usage,
+                milestones=milestones,
+                context_requests=context_requests,
+                context_trimmed_count=context_trimmed_count,
+            )
     except _Unavailable as exc:
         evidence["preflight"] = _invalid(str(exc))
         mark("preflight_failed", str(exc))

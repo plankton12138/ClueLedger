@@ -144,7 +144,9 @@ class Catalog:
 
 RunKind = Literal["task", "regression"]
 RunTiming = Literal["started", "not_started", "unknown"]
-ExecutionStatus = Literal["not_started", "running", "completed", "failed", "unknown"]
+ExecutionStatus = Literal[
+    "not_started", "running", "completed", "failed", "cancelled", "unknown"
+]
 RunVerdict = Literal["pass", "fail", "inconclusive", "invalid"]
 LibraryId = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]*$")]
 TaskId = Annotated[str, Field(pattern=r"^T[0-9]{2,}$")]

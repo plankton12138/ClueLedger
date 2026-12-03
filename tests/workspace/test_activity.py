@@ -504,7 +504,7 @@ def test_queued_tool_and_reply_events_keep_the_request_that_produced_them(tmp_pa
                         content=[
                             ToolCall(
                                 id="read-call",
-                                name="read_file",
+                                name="read",
                                 arguments={"path": "正文/0001 雨夜.md"},
                             )
                         ],
@@ -572,23 +572,18 @@ def test_file_events_record_actual_versions_and_reject_without_change(tmp_path: 
         tools = {t.name: t for t in build_tools(workspace, run)}
         path = "正文/0001 雨夜.md"
         with pytest.raises(WorkspaceError):
-            await tools["write_file"].execute_fn("rejected", {"path": path, "text": "正文"})
+            await tools["write"].execute_fn("rejected", {"path": "STYLE.md", "text": "正文"})
         assert not any(k == "file_changed" for k, _ in records)
-        await tools["set_task_scope"].execute_fn(
-            "scope",
-            {
-                "mode": "edit",
-                "summary": "写第一章",
-                "authorization": "写第一章",
-                "authorization_seq": 1,
-                "grants": [{"action": "create", "path": path}],
-            },
-        )
-        await tools["write_file"].execute_fn("write1", {"path": path, "text": "# 雨夜\n"})
+        await tools["write"].execute_fn("write1", {"path": path, "text": "# 雨夜\n"})
         change = next(p for k, p in records if k == "file_changed")
         assert change["tool_call_id"] == "write1"
         assert change["before_digest"] is None
         assert change["after_digest"] == workspace.read(path).digest
+        with pytest.raises(WorkspaceError):
+            await tools["edit"].execute_fn(
+                "rejected_edit", {"path": path, "old_text": "不存在", "new_text": "新"}
+            )
+        assert len([k for k, _ in records if k == "file_changed"]) == 1
 
     asyncio.run(run())
 

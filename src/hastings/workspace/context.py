@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from hastings.prompts.authoring import AUTHORING_INSTRUCTIONS
+from hastings.prompts.minimal import MINIMAL_WRITING_INSTRUCTIONS
 from hastings.prompts.sections import (
     CATALOG_CHAPTERS_HEAD,
     CATALOG_MISSING,
@@ -178,7 +178,7 @@ def _default_instructions(profile: Profile) -> str:
         from hastings.prompts.reviewing import REVIEW_INSTRUCTIONS
 
         return REVIEW_INSTRUCTIONS
-    return AUTHORING_INSTRUCTIONS
+    return MINIMAL_WRITING_INSTRUCTIONS
 
 
 def build_assembled_context(

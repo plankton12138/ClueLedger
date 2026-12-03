@@ -98,6 +98,10 @@ def reverted_commits(root: Path) -> frozenset[str]:
 
 #: 工具名 → 作者读得懂的动词。未列出的工具保留原名，不猜用途。
 _TOOL_VERBS = {
+    "read": "读取",
+    "write": "写入",
+    "edit": "修改",
+    "version": "版本管理",
     "read_file": "读取",
     "write_file": "写入",
     "edit_file": "修改",

@@ -374,3 +374,392 @@ def test_issues_closed_loop_and_compare_separates_product_version(client, tmp_pa
     assert compared["expected_changes"] == [
         {"field": "product_version", "baseline": "v1", "current": "v2"}
     ]
+    assert len(compared["metric_diffs"]) == 13
+    diff_by_metric = {item["metric"]: item for item in compared["metric_diffs"]}
+    assert "peak_context_tokens" in diff_by_metric
+    assert "final_context_tokens" in diff_by_metric
+    assert "peak_context_ratio" in diff_by_metric
+
+
+def test_trace_view_sanitizes_usage_and_history_items_keep_none_metrics(client):
+    sanitized_span = trace_view(
+        [
+            {
+                "span_id": "span-1",
+                "kind": "model",
+                "name": "模型请求",
+                "status": "completed",
+                "usage": {
+                    "input": 120,
+                    "output": 30,
+                    "cache_read": 40,
+                    "cost": {"total": 0.5},
+                    "reasoning": 10,
+                    "bad": -5,
+                },
+            }
+        ]
+    )
+    assert sanitized_span["events"][0]["usage"] == {
+        "input": 120,
+        "output": 30,
+        "cache_read": 40,
+    }
+
+    runs = client.get("/api/runs").json()["items"]
+    assert len(runs) == 2
+    for row in runs:
+        assert row["product_version"] is None
+        assert row["metrics"] is None
+    detail = client.get("/api/runs/base").json()
+    assert detail["product_version"] is None
+    assert detail["metrics"] is None
+
+
+def test_legacy_trace_derives_metrics_and_versions_compare_endpoints(tmp_path):
+    state = tmp_path / "state"
+    app = workbench_api.create_app(state)
+    store = Store(state / "revisions")
+    task_t01 = json.loads((BENCHMARK / "tasks" / "t01.json").read_bytes())
+
+    import hashlib
+
+    def make_evidence(reply: str, *, saved: bool = True) -> dict:
+        structure = "# 全书结构\n1. 暴雪封山。\n"
+        return {
+            "task_id": "T01",
+            "task_revision": 1,
+            "preflight": {"valid": True},
+            "workspace_before": {},
+            "workspace_after": (
+                {"STRUCTURE.md": hashlib.sha256(structure.encode()).hexdigest()} if saved else {}
+            ),
+            **({"structure_text": structure} if saved else {}),
+            "modules_after": {"library_module_ids": [], "binding_ids": []},
+            "assistant_reply": reply,
+        }
+
+    legacy_trace = [
+        {"seq": 0, "type": "turn_started", "at": "2026-11-28T10:00:00+08:00"},
+        {"seq": 1, "type": "model_request_started", "at": "2026-11-28T10:00:00.100000+08:00"},
+        {
+            "seq": 2,
+            "type": "model_request_finished",
+            "at": "2026-11-28T10:00:00.600000+08:00",
+            "status": "completed",
+            "usage": {"input": 200, "output": 50, "cost": {"total": 0.1}},
+        },
+        {
+            "seq": 3,
+            "type": "tool_started",
+            "tool": "write_structure",
+            "at": "2026-11-28T10:00:00.700000+08:00",
+        },
+        {
+            "seq": 4,
+            "type": "tool_finished",
+            "tool": "write_structure",
+            "ok": False,
+            "code": "STRUCTURE_MARKER_REQUIRED",
+            "at": "2026-11-28T10:00:00.800000+08:00",
+        },
+        {
+            "seq": 5,
+            "type": "tool_started",
+            "tool": "write_structure",
+            "at": "2026-11-28T10:00:00.900000+08:00",
+        },
+        {
+            "seq": 6,
+            "type": "tool_finished",
+            "tool": "write_structure",
+            "ok": True,
+            "at": "2026-11-28T10:00:01+08:00",
+        },
+        {
+            "seq": 7,
+            "type": "run_finished",
+            "status": "completed",
+            "at": "2026-11-28T10:00:01.200000+08:00",
+        },
+    ]
+
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        # Empty state returns empty version list and empty comparison without crashing.
+        assert client.get("/api/versions").json() == {"items": []}
+        empty_cmp = client.get(
+            "/api/versions/compare?baseline_version=v1&current_version=v2"
+        ).json()
+        assert empty_cmp["tasks"] == []
+        assert empty_cmp["summary"]["task_count"] == 0
+
+        # Populate v1 legacy run (no metrics) and v2 runs (with metrics + regression).
+        runs_dir = state / "runs"
+        v1_dir = runs_dir / "run-v1-a"
+        v1_dir.mkdir(parents=True)
+        (v1_dir / "summary.json").write_text(
+            json.dumps(
+                {
+                    "run": {
+                        "run_id": "run-v1-a",
+                        "kind": "task",
+                        "task": SELECTION,
+                        "execution_status": "completed",
+                        "started_at": "2026-11-28T10:00:00+08:00",
+                        "model": "model-a",
+                        "verdict": "fail",
+                    },
+                    "product_version": "ver-111111111111aaaa",
+                    "milestones": [
+                        {"type": "turn_started", "at": "2026-11-28T10:00:00+08:00"},
+                        {"type": "turn_finished", "at": "2026-11-28T10:00:01.200000+08:00"},
+                    ],
+                    "trace": legacy_trace,
+                }
+            ),
+            encoding="utf-8",
+        )
+        store.append("run-v1-a", task_t01, make_evidence("v1 reply", saved=False))
+
+        v2_dir = runs_dir / "run-v2-a"
+        v2_dir.mkdir(parents=True)
+        (v2_dir / "summary.json").write_text(
+            json.dumps(
+                {
+                    "run": {
+                        "run_id": "run-v2-a",
+                        "kind": "task",
+                        "task": SELECTION,
+                        "execution_status": "completed",
+                        "started_at": "2026-11-28T11:00:00+08:00",
+                        "model": "model-a",
+                        "verdict": "pass",
+                    },
+                    "product_version": "ver-222222222222bbbb",
+                    "metrics": {
+                        "duration_ms": 800,
+                        "total_tokens": 180,
+                        "input_tokens": 130,
+                        "output_tokens": 50,
+                        "peak_context_tokens": 130,
+                        "final_context_tokens": 180,
+                        "peak_context_ratio": 0.1,
+                        "turns": 1,
+                        "tool_calls_total": 1,
+                        "tool_retries": 0,
+                        "model_retries": 0,
+                        "tool_success_rate": 1.0,
+                        "gate_blocked_count": 0,
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        packet_v2 = store.append("run-v2-a", task_t01, make_evidence("v2 reply"))
+        store.review(
+            "run-v2-a",
+            task_t01,
+            packet_v2["evidence_sha256"],
+            {key: {"verdict": "pass", "reason": "ok"} for key in task_t01["llm_graders"]},
+        )
+
+        # Regression run (no task) and another model on v2, plus a run without product_version.
+        v2_reg = runs_dir / "run-v2-reg"
+        v2_reg.mkdir(parents=True)
+        (v2_reg / "summary.json").write_text(
+            json.dumps(
+                {
+                    "run": {
+                        "run_id": "run-v2-reg",
+                        "kind": "regression",
+                        "execution_status": "completed",
+                        "started_at": "2026-11-28T12:00:00+08:00",
+                        "model": "model-b",
+                    },
+                    "product_version": "ver-222222222222bbbb",
+                }
+            ),
+            encoding="utf-8",
+        )
+        no_ver = runs_dir / "run-no-ver"
+        no_ver.mkdir(parents=True)
+        (no_ver / "summary.json").write_text(
+            json.dumps(
+                {
+                    "run": {
+                        "run_id": "run-no-ver",
+                        "kind": "regression",
+                        "execution_status": "completed",
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        # Verify legacy trace metric derivation via /api/runs/{id} and /api/runs.
+        v1_detail = client.get("/api/runs/run-v1-a").json()
+        assert v1_detail["product_version"] == "ver-111111111111aaaa"
+        assert v1_detail["metrics"]["duration_ms"] == 1200
+        assert v1_detail["metrics"]["input_tokens"] == 200
+        assert v1_detail["metrics"]["output_tokens"] == 50
+        assert v1_detail["metrics"]["peak_context_tokens"] == 200
+        assert v1_detail["metrics"]["final_context_tokens"] == 250
+        assert v1_detail["metrics"]["tool_calls_total"] == 2
+        assert v1_detail["metrics"]["tool_retries"] == 1
+        assert v1_detail["metrics"]["gate_blocked_count"] == 1
+
+        # Verify /api/versions groups non-empty versions newest-first.
+        versions_resp = client.get("/api/versions").json()["items"]
+        assert [item["version"] for item in versions_resp] == [
+            "ver-222222222222bbbb",
+            "ver-111111111111aaaa",
+        ]
+        assert versions_resp[0]["short_version"] == "ver-22222222"
+        assert versions_resp[0]["run_count"] == 2
+        assert versions_resp[0]["task_count"] == 1
+        assert versions_resp[0]["models"] == ["model-a", "model-b"]
+
+        # Verify /api/versions/compare excludes regression run-v2-reg and computes diffs.
+        cmp_resp = client.get(
+            "/api/versions/compare",
+            params={
+                "baseline_version": "ver-111111111111aaaa",
+                "current_version": "ver-222222222222bbbb",
+            },
+        ).json()
+        assert cmp_resp["summary"]["task_count"] == 1
+        assert cmp_resp["summary"]["baseline"]["run_ids"] == ["run-v1-a"]
+        assert cmp_resp["summary"]["current"]["run_ids"] == ["run-v2-a"]
+        assert cmp_resp["summary"]["current"]["pass"] == 1
+        assert len(cmp_resp["tasks"]) == 1
+        t_row = cmp_resp["tasks"][0]
+        assert t_row["task"] == SELECTION
+        assert t_row["baseline"]["fail"] == 1
+        assert t_row["baseline"]["pending_review"] == 1
+        assert t_row["current"]["pass"] == 1
+        assert t_row["current"]["pending_review"] == 0
+        diff_map = {item["metric"]: item for item in t_row["metric_diffs"]}
+        assert diff_map["duration_ms"]["delta"] == -400
+        assert diff_map["total_tokens"]["delta"] == -70
+        assert diff_map["peak_context_tokens"]["delta"] == -70
+        assert any(row["check_id"] == "structure_saved" for row in t_row["check_summary"])
+
+        # Model filter mismatch yields empty tasks cleanly.
+        filtered = client.get(
+            "/api/versions/compare",
+            params={
+                "baseline_version": "ver-111111111111aaaa",
+                "current_version": "ver-222222222222bbbb",
+                "model": "model-b",
+            },
+        ).json()
+        assert filtered["model"] == "model-b"
+        assert filtered["tasks"] == []
+        assert filtered["summary"]["task_count"] == 0
+
+
+def test_run_sse_stream_and_cancel_endpoint(tmp_path: Path):
+    from eval.benchmark.workbench_live import LiveRunState
+
+    state = tmp_path / "state"
+    app = workbench_api.create_app(
+        libraries={"writing": BENCHMARK / "tasks"},
+        state=state,
+        history=None,
+        config=None,
+    )
+    runs_dir = state / "runs"
+
+    # Seed one running run (with live state) and one archived completed run.
+    live_dir = runs_dir / "run-live-1"
+    live_dir.mkdir(parents=True)
+    (live_dir / "summary.json").write_text(
+        json.dumps(
+            {
+                "run": {
+                    "run_id": "run-live-1",
+                    "kind": "task",
+                    "task": SELECTION,
+                    "title": "流式测试",
+                    "execution_status": "running",
+                },
+                "milestones": [{"type": "preflight", "summary": "预检通过"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    done_dir = runs_dir / "run-done-1"
+    done_dir.mkdir(parents=True)
+    (done_dir / "summary.json").write_text(
+        json.dumps(
+            {
+                "run": {
+                    "run_id": "run-done-1",
+                    "kind": "task",
+                    "task": SELECTION,
+                    "title": "已归档测试",
+                    "execution_status": "completed",
+                },
+                "milestones": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    book = app.state.workbench
+    live = LiveRunState("run-live-1")
+    live.set_phase("running", "正在执行工具 write_structure")
+    live.record_product_event(
+        {
+            "type": "tool_started",
+            "tool": "write_structure",
+            "args": {"path": "STRUCTURE.md"},
+        }
+    )
+    live.record_product_event(
+        {
+            "type": "assistant_message",
+            "text": "结构草稿实时预览片段",
+        }
+    )
+    book.live["run-live-1"] = live
+    book.active = "run-live-1"
+
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        # Detail and list expose live progress while running.
+        detail = client.get("/api/runs/run-live-1").json()
+        assert detail["live"]["phase"] == "running"
+        assert detail["live"]["current_activity"] == "正在执行工具 write_structure"
+        assert detail["live"]["cancel_requested"] is False
+
+        # Cancel requires local intent header and rejects non-active runs with 409.
+        assert client.post("/api/runs/run-live-1/cancel").status_code == 403
+        assert (
+            client.post("/api/runs/run-done-1/cancel", headers=INTENT).status_code == 409
+        )
+
+        # Cancelling the active run sets cancel_event and updates live state.
+        cancelled = client.post("/api/runs/run-live-1/cancel", headers=INTENT)
+        assert cancelled.status_code == 200
+        assert cancelled.json() == {"run_id": "run-live-1", "cancel_requested": True}
+        assert live.cancel_event.is_set() is True
+
+        # Mark live finished so SSE stream replays snapshot + logs + done and closes cleanly.
+        live.finish(status="cancelled")
+        stream_resp = client.get("/api/runs/run-live-1/stream?after=1")
+        assert stream_resp.status_code == 200
+        assert stream_resp.headers["content-type"].startswith("text/event-stream")
+        body = stream_resp.text
+        assert "event: snapshot" in body
+        assert "event: log" in body
+        assert "结构草稿实时预览片段" in body
+        assert "event: done" in body
+        # seq=1 was skipped by after=1
+        assert "id: 1\n" not in body
+        assert "id: 2\n" in body
+
+        # Archived run without in-memory live state immediately returns event: done.
+        archived_stream = client.get("/api/runs/run-done-1/stream")
+        assert archived_stream.status_code == 200
+        assert "event: done" in archived_stream.text
+        assert '"status": "completed"' in archived_stream.text

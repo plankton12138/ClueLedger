@@ -14,6 +14,7 @@ from collections.abc import AsyncIterator, Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from dataclasses import asdict
+from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
 from typing import Annotated, Any
@@ -35,9 +36,11 @@ from eval.benchmark.workbench_index import (
     TaskRef,
 )
 from eval.benchmark.workbench_issues import IssueCreate, IssueStore, IssueUpdate
+from eval.benchmark.workbench_live import LiveRunState, format_sse
+from eval.benchmark.workbench_metrics import aggregate_metrics, compare_metrics, compute_run_metrics
 from eval.benchmark.workbench_store import Store
-from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, Header, HTTPException, Query, Request
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.staticfiles import StaticFiles
@@ -143,6 +146,20 @@ class Workbench:
         self.lock = Lock()
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="evaluation")
         self.active: str | None = None
+        self.live: dict[str, LiveRunState] = {}
+        self._live_order: list[str] = []
+
+    def _register_live(self, run_id: str) -> LiveRunState:
+        state = LiveRunState(run_id)
+        self.live[run_id] = state
+        self._live_order.append(run_id)
+        while len(self._live_order) > 6:
+            oldest = self._live_order[0]
+            if oldest == self.active:
+                break
+            self._live_order.pop(0)
+            self.live.pop(oldest, None)
+        return state
 
     def approval_key(self, selection: Selection, task: JsonObject, product_version: str) -> bytes:
         subject = json.dumps(
@@ -236,10 +253,19 @@ class Workbench:
             "review_status": "not_applicable",
             "review_inputs": {},
             "baseline_id": data.get("baseline_id"),
+            "product_version": data.get("product_version"),
+            "metrics": _run_metrics(data),
             "milestones": data.get("milestones", []),
             "evidence_versions": [],
             "report_versions": [],
         }
+        live = self.live.get(run_id)
+        if run["execution_status"] == "running" and live is not None:
+            result["live"] = live.summary_snapshot()
+            result["metrics"] = live.metrics_snapshot()
+            result["milestones"] = live.milestones_snapshot()
+        elif live is not None:
+            result["live"] = live.summary_snapshot()
         store = self.store()
         selected = (
             store.current(run_id)
@@ -267,7 +293,11 @@ class Workbench:
         return result
 
     def execute(
-        self, run_id: str, task: JsonObject, approval: tuple[bytes, str] | None = None
+        self,
+        run_id: str,
+        task: JsonObject,
+        approval: tuple[bytes, str] | None = None,
+        live: LiveRunState | None = None,
     ) -> None:
         path = self._meta_path(run_id)
         data = _json(path)
@@ -294,26 +324,43 @@ class Workbench:
                 }
             else:
                 data["product_version"] = current_version
-                result = execute(task, self.config, path.parent, approval=approval)
+                result = execute(
+                    task,
+                    self.config,
+                    path.parent,
+                    approval=approval,
+                    observer=live,
+                    cancel_event=live.cancel_event if live is not None else None,
+                )
             evidence = result["evidence"]
             started = result.get("started_at")
             turn = evidence.get("run", {})
             turn_id = turn.get("turn_id")
+            if result.get("cancelled"):
+                execution_status = "cancelled"
+            elif turn_id:
+                execution_status = "completed" if turn.get("status") == "completed" else "failed"
+            else:
+                execution_status = "not_started"
             run.update(
-                execution_status=("completed" if turn.get("status") == "completed" else "failed")
-                if turn_id
-                else "not_started",
+                execution_status=execution_status,
                 started_at=started,
                 turn_id=turn_id,
                 model=turn.get("model") if turn_id else None,
             )
             data["connection_id"] = turn.get("connection_id") if turn_id else None
-            data.update(milestones=result.get("milestones", []), trace=result.get("trace", []))
+            data.update(
+                milestones=result.get("milestones", []),
+                trace=result.get("trace", []),
+                metrics=result.get("metrics"),
+            )
             data["initial_sha256"] = (
                 grader.evidence_sha256({"workspace_before": evidence.get("workspace_before")})
                 if "workspace_before" in evidence
                 else None
             )
+            if live is not None:
+                live.set_phase("grading", "正在执行自动判分与归档证据…")
             packet = self.store().append(run_id, task, evidence, terminal_summary=data)
             run["verdict"] = packet["report"]["verdict"]
             published = True
@@ -340,6 +387,12 @@ class Workbench:
             finally:
                 with self.lock:
                     self.active = None
+                if live is not None:
+                    live.finish(
+                        status=run["execution_status"],
+                        metrics=data.get("metrics"),
+                        milestones=data.get("milestones", []),
+                    )
 
     def repair(self, run_id: str, replacement: JsonObject) -> JsonObject:
         """Import corrected evidence for an existing turn; never launch a new one."""
@@ -364,6 +417,117 @@ def _review_inputs(inputs: JsonObject) -> JsonObject:
     }
 
 
+def _run_metrics(meta: JsonObject) -> JsonObject | None:
+    metrics = meta.get("metrics")
+    if isinstance(metrics, dict):
+        return metrics
+    if "trace" in meta or "milestones" in meta:
+        raw_trace = meta.get("trace")
+        events: list[JsonObject] = []
+        if isinstance(raw_trace, list) and raw_trace:
+            events = trace_view(raw_trace)["events"]
+        milestones = meta.get("milestones")
+        return compute_run_metrics(
+            events,
+            milestones=milestones if isinstance(milestones, list) else [],
+        )
+    return None
+
+
+def _parse_iso_dt(value: object) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.utcoffset() is not None else None
+
+
+def _local_runs(book: Workbench) -> list[tuple[str, JsonObject]]:
+    rows: list[tuple[str, JsonObject]] = []
+    runs_dir = book.state / "runs"
+    if not runs_dir.is_dir():
+        return rows
+    for path in sorted(runs_dir.glob("*/summary.json")):
+        run_id = path.parent.name
+        if not re.fullmatch(r"[a-zA-Z0-9_-]+", run_id) or book._meta_path(run_id) != path:
+            continue
+        try:
+            meta = book._local_meta(run_id, path)
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if isinstance(meta, dict) and isinstance(meta.get("run"), dict):
+            rows.append((run_id, meta))
+    return rows
+
+
+def _task_key(task_info: object) -> tuple[str, str, int] | None:
+    if not isinstance(task_info, dict):
+        return None
+    library_id = task_info.get("library_id")
+    task_id = task_info.get("task_id")
+    revision = task_info.get("revision")
+    if (
+        isinstance(library_id, str)
+        and library_id
+        and isinstance(task_id, str)
+        and task_id
+        and type(revision) is int
+        and revision >= 1
+    ):
+        return (library_id, task_id, revision)
+    return None
+
+
+def _aggregate_version_side(entries: list[JsonObject]) -> JsonObject:
+    counts = {"pass": 0, "fail": 0, "inconclusive": 0, "invalid": 0}
+    pending_review = 0
+    run_ids: list[str] = []
+    metrics_list: list[JsonObject | None] = []
+    for entry in entries:
+        run_ids.append(entry["run_id"])
+        verdict = entry.get("verdict")
+        if isinstance(verdict, str) and verdict in counts:
+            counts[verdict] += 1
+        if entry.get("review_status") in ("pending", "partial"):
+            pending_review += 1
+        metrics_list.append(entry.get("metrics"))
+    return {
+        "total": len(entries),
+        **counts,
+        "pending_review": pending_review,
+        "run_ids": run_ids,
+        "metrics": aggregate_metrics(metrics_list),
+    }
+
+
+def _build_check_summary(
+    baseline_entries: list[JsonObject], current_entries: list[JsonObject]
+) -> list[JsonObject]:
+    verdicts = ("pass", "fail", "unknown", "not_run")
+    summary_map: dict[str, dict[str, dict[str, int]]] = {}
+    for side_key, entries in (("baseline", baseline_entries), ("current", current_entries)):
+        for entry in entries:
+            for check in entry.get("checks") or []:
+                if not isinstance(check, dict):
+                    continue
+                check_id = check.get("check_id")
+                verdict = check.get("verdict")
+                if not isinstance(check_id, str) or not check_id:
+                    continue
+                bucket = summary_map.setdefault(
+                    check_id,
+                    {
+                        "baseline": {v: 0 for v in verdicts},
+                        "current": {v: 0 for v in verdicts},
+                    },
+                )
+                if isinstance(verdict, str) and verdict in bucket[side_key]:
+                    bucket[side_key][verdict] += 1
+    return [{"check_id": check_id, **sides} for check_id, sides in summary_map.items()]
+
+
 def create_app(
     state: Path = STATE,
     *,
@@ -382,6 +546,7 @@ def create_app(
             book.executor.shutdown(wait=True)
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.workbench = book
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
 
     @app.get("/api/tasks")
@@ -450,6 +615,19 @@ def create_app(
                 item.update(
                     verdict=current["report"]["verdict"], review_status=current["review_status"]
                 )
+            path = book._meta_path(row.run_id)
+            if path.is_file():
+                meta = book._local_meta(row.run_id, path)
+                item["product_version"] = meta.get("product_version")
+                live = book.live.get(row.run_id)
+                if row.execution_status == "running" and live is not None:
+                    item["metrics"] = live.metrics_snapshot()
+                    item["live"] = live.summary_snapshot()
+                else:
+                    item["metrics"] = _run_metrics(meta)
+            else:
+                item["product_version"] = None
+                item["metrics"] = None
             items.append(item)
         return {
             "items": items,
@@ -476,6 +654,50 @@ def create_app(
     def trace(run_id: str) -> JsonObject:
         meta = book.meta(run_id)
         return trace_view(meta.get("trace", []))
+
+    @app.get("/api/runs/{run_id}/stream")
+    async def run_stream(
+        run_id: str,
+        after: int = Query(default=0, ge=0),
+        last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
+    ) -> StreamingResponse:
+        meta = book.meta(run_id)
+        cursor = after
+        if last_event_id and last_event_id.isdigit():
+            cursor = max(cursor, int(last_event_id))
+        live = book.live.get(run_id)
+
+        async def event_generator() -> AsyncIterator[str]:
+            if live is not None:
+                async for chunk in live.subscribe(after=cursor):
+                    yield chunk
+                return
+            yield format_sse(
+                "done",
+                {
+                    "run_id": run_id,
+                    "status": meta["run"]["execution_status"],
+                    "live": None,
+                    "metrics": _run_metrics(meta),
+                    "milestones": meta.get("milestones", []),
+                },
+            )
+
+        return StreamingResponse(
+            event_generator(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    @app.post("/api/runs/{run_id}/cancel")
+    def cancel_run(run_id: str, request: Request) -> JsonObject:
+        _permit(request)
+        with book.lock:
+            live = book.live.get(run_id)
+            if book.active != run_id or live is None or live.done:
+                raise HTTPException(409, "当前运行未处于执行中，无法中止。")
+            live.request_cancel()
+        return {"run_id": run_id, "cancel_requested": True}
 
     @app.get("/api/runs/{run_id}/compare")
     def compare(run_id: str, baseline_id: str) -> JsonObject:
@@ -525,7 +747,168 @@ def create_app(
             "differences": control,
             "expected_changes": expected,
             "check_diffs": check_diffs,
+            "metric_diffs": compare_metrics(
+                _run_metrics(baseline_meta),
+                _run_metrics(current_meta),
+            ),
             "comparable": not control,
+        }
+
+    @app.get("/api/versions")
+    def versions() -> JsonObject:
+        groups: dict[str, JsonObject] = {}
+        for _, meta in _local_runs(book):
+            version = meta.get("product_version")
+            if not isinstance(version, str) or not version.strip():
+                continue
+            run = meta["run"]
+            group = groups.setdefault(
+                version,
+                {
+                    "version": version,
+                    "short_version": version[:12],
+                    "run_count": 0,
+                    "tasks": set(),
+                    "models": set(),
+                    "latest_dt": None,
+                    "latest_at": None,
+                },
+            )
+            group["run_count"] += 1
+            if (task_key := _task_key(run.get("task"))) is not None:
+                group["tasks"].add(task_key)
+            model_name = run.get("model")
+            if isinstance(model_name, str) and model_name.strip():
+                group["models"].add(model_name)
+            started_at = run.get("started_at")
+            if (parsed := _parse_iso_dt(started_at)) is not None:
+                latest_dt = group["latest_dt"]
+                if latest_dt is None or parsed > latest_dt:
+                    group["latest_dt"] = parsed
+                    group["latest_at"] = started_at
+        items = [
+            {
+                "version": group["version"],
+                "short_version": group["short_version"],
+                "run_count": group["run_count"],
+                "task_count": len(group["tasks"]),
+                "models": sorted(group["models"]),
+                "latest_at": group["latest_at"],
+            }
+            for group in sorted(
+                groups.values(),
+                key=lambda item: (
+                    item["latest_dt"] or datetime.min.replace(tzinfo=UTC),
+                    item["version"],
+                ),
+                reverse=True,
+            )
+        ]
+        return {"items": items}
+
+    @app.get("/api/versions/compare")
+    def compare_versions(
+        baseline_version: str,
+        current_version: str,
+        model: str | None = None,
+    ) -> JsonObject:
+        model_filter = model.strip() if isinstance(model, str) and model.strip() else None
+        store = book.store()
+        by_task: dict[tuple[str, str, int], JsonObject] = {}
+        all_baseline: list[JsonObject] = []
+        all_current: list[JsonObject] = []
+
+        for run_id, meta in _local_runs(book):
+            version = meta.get("product_version")
+            if not isinstance(version, str) or version not in (baseline_version, current_version):
+                continue
+            run = meta["run"]
+            task_key = _task_key(run.get("task"))
+            if task_key is None:
+                continue
+            if model_filter is not None and run.get("model") != model_filter:
+                continue
+
+            current_packet = None
+            try:
+                current_packet = store.current(run_id)
+            except (OSError, ValueError):
+                current_packet = None
+            if current_packet is not None:
+                verdict = current_packet["report"]["verdict"]
+                review_status = current_packet["review_status"]
+                checks = current_packet["report"].get("checks") or []
+            else:
+                verdict = run.get("verdict")
+                review_status = None
+                checks = []
+
+            entry: JsonObject = {
+                "run_id": run_id,
+                "verdict": verdict,
+                "review_status": review_status,
+                "checks": checks,
+                "metrics": _run_metrics(meta),
+            }
+            group = by_task.get(task_key)
+            if group is None:
+                library_id, task_id, revision = task_key
+                try:
+                    title = book.task(TaskRef(library_id, task_id, revision))["scenario"]["title"]
+                except HTTPException:
+                    run_title = run.get("title")
+                    title = run_title if isinstance(run_title, str) and run_title else task_id
+                group = {
+                    "task": {
+                        "library_id": library_id,
+                        "task_id": task_id,
+                        "revision": revision,
+                    },
+                    "title": title,
+                    "baseline": [],
+                    "current": [],
+                }
+                by_task[task_key] = group
+            if version == baseline_version:
+                group["baseline"].append(entry)
+                all_baseline.append(entry)
+            if version == current_version:
+                group["current"].append(entry)
+                all_current.append(entry)
+
+        task_rows: list[JsonObject] = []
+        for task_key in sorted(by_task):
+            group = by_task[task_key]
+            baseline_side = _aggregate_version_side(group["baseline"])
+            current_side = _aggregate_version_side(group["current"])
+            task_rows.append(
+                {
+                    "task": group["task"],
+                    "title": group["title"],
+                    "baseline": baseline_side,
+                    "current": current_side,
+                    "metric_diffs": compare_metrics(
+                        baseline_side["metrics"], current_side["metrics"]
+                    ),
+                    "check_summary": _build_check_summary(group["baseline"], group["current"]),
+                }
+            )
+
+        summary_baseline = _aggregate_version_side(all_baseline)
+        summary_current = _aggregate_version_side(all_current)
+        return {
+            "baseline_version": baseline_version,
+            "current_version": current_version,
+            "model": model_filter,
+            "summary": {
+                "task_count": len(task_rows),
+                "baseline": summary_baseline,
+                "current": summary_current,
+                "metric_diffs": compare_metrics(
+                    summary_baseline["metrics"], summary_current["metrics"]
+                ),
+            },
+            "tasks": task_rows,
         }
 
     @app.get("/api/issues")
@@ -615,7 +998,14 @@ def create_app(
                 },
             )
             book.active = run_id
-            book.executor.submit(book.execute, run_id, task, (approval_key, token))
+            live = book._register_live(run_id)
+            live.record_milestone(
+                {
+                    "type": "preflight",
+                    "summary": "连接与任务配置校验通过；开始准备隔离副本。",
+                }
+            )
+            book.executor.submit(book.execute, run_id, task, (approval_key, token), live)
         return {"run_id": run_id}
 
     def editable(run_id: str) -> tuple[Store, JsonObject]:
@@ -637,7 +1027,7 @@ def create_app(
                     key not in current["review_inputs"] or not grader.valid_annotation(item)
                     for key, item in body.checks.items()
                 ):
-                    raise ValueError("检查项不适用，或标注没有有效结论和理由。")
+                    raise ValueError("检查项不适用，或标注没有有效结论。")
                 store.review(run_id, task, body.evidence_sha256, body.checks)
             except (ValueError, KeyError) as exc:
                 raise HTTPException(409, str(exc)) from exc

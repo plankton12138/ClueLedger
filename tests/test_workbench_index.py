@@ -23,6 +23,10 @@ def test_catalog_lists_repository_tasks_without_fake_entries():
     assert [(row.library_id, row.task_id, row.revision) for row in catalog.list()] == [
         ("writing", "T01", 1),
         ("writing", "T02", 1),
+        ("writing", "T03", 1),
+        ("writing", "T04", 1),
+        ("writing", "T05", 1),
+        ("writing", "T06", 1),
     ]
     assert catalog.detail("writing", "T01", 1)["scenario"]["cases"]["main"]["steps"]
 

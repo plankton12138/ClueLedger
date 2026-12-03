@@ -76,17 +76,30 @@ def validate_evidence(task: JsonObject, evidence: JsonObject) -> None:
             for number, saved in chapters.items()
         ):
             raise ValueError("chapters_after must map chapter numbers to booleans or null.")
-    for key in ("structure_text", "assistant_reply", "execution_error"):
+    for key in ("structure_text", "prose_text", "assistant_reply", "execution_error"):
         if key in evidence and not isinstance(evidence[key], str):
             raise ValueError(f"{key} must be text.")
+    if "workspace_texts" in evidence:
+        texts = evidence["workspace_texts"]
+        if not isinstance(texts, dict):
+            raise ValueError("workspace_texts must be an object.")
+        for path, text in texts.items():
+            if (
+                not isinstance(path, str)
+                or not path
+                or any(part in ("", ".", "..") for part in path.split("/"))
+                or re.search(r'[\\:<>"|?*\x00-\x1f]', path)
+                or not isinstance(text, str)
+            ):
+                raise ValueError("workspace_texts must map relative paths to text.")
 
 
 def valid_annotation(value: Any) -> TypeGuard[JsonObject]:
+    reason = value.get("reason") if isinstance(value, dict) else None
     return (
         isinstance(value, dict)
         and value.get("verdict") in ("pass", "fail", "unknown")
-        and isinstance(value.get("reason"), str)
-        and bool(value["reason"].strip())
+        and (reason is None or isinstance(reason, str))
     )
 
 
@@ -156,21 +169,51 @@ def semantic_evidence(check: JsonObject, evidence: JsonObject) -> tuple[JsonObje
             after = evidence.get(key)
             if after is None:
                 missing.append(key)
-            elif STRUCTURE_PATH not in after:
-                refs.append(key)
-                missing.append(f"{STRUCTURE_PATH} (absent from workspace_after)")
-            else:
-                refs.append(f"workspace_after/{STRUCTURE_PATH}")
-                if "structure_text" not in evidence:
-                    missing.append("structure_text")
-                else:
-                    refs.append("structure_text")
+                continue
+            raw_texts = evidence.get("workspace_texts")
+            has_texts = isinstance(raw_texts, dict) and bool(raw_texts)
+            structure_added = False
+            if STRUCTURE_PATH in after:
+                if "structure_text" in evidence:
+                    refs.extend([f"workspace_after/{STRUCTURE_PATH}", "structure_text"])
                     text = evidence["structure_text"]
                     digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
                     if digest == after[STRUCTURE_PATH].lower():
                         content["structure_text"] = text
+                        structure_added = True
                     else:
                         missing.append("structure_text (does not match snapshot digest)")
+                elif not has_texts:
+                    refs.append(f"workspace_after/{STRUCTURE_PATH}")
+                    missing.append("structure_text")
+            if has_texts:
+                verified_texts: dict[str, str] = {}
+                for path, text in sorted(raw_texts.items()):
+                    if path not in after:
+                        if key not in refs:
+                            refs.append(key)
+                        missing.append(f"{path} (absent from workspace_after)")
+                    else:
+                        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+                        if digest == after[path].lower():
+                            verified_texts[path] = text
+                        else:
+                            refs.extend([f"workspace_after/{path}", f"workspace_texts/{path}"])
+                            missing.append(
+                                f"workspace_texts/{path} (does not match snapshot digest)"
+                            )
+                if verified_texts and (
+                    not structure_added or any(p != STRUCTURE_PATH for p in verified_texts)
+                ):
+                    content["workspace_texts"] = verified_texts
+                    for path in verified_texts:
+                        after_ref = f"workspace_after/{path}"
+                        if after_ref not in refs:
+                            refs.append(after_ref)
+                        refs.append(f"workspace_texts/{path}")
+            elif STRUCTURE_PATH not in after:
+                refs.append(key)
+                missing.append(f"{STRUCTURE_PATH} (absent from workspace_after)")
         elif key in evidence:
             refs.append(key)
             content[key] = evidence[key]
@@ -251,7 +294,8 @@ def evaluate(
                 elif annotation is None:
                     verdict, reason = "unknown", "Missing human verdict."
                 else:
-                    verdict, reason = annotation["verdict"], annotation["reason"]
+                    verdict = annotation["verdict"]
+                    reason = (annotation.get("reason") or "").strip()
                 if judge is not None:
                     proposed = judge.get(check_id)
                     if missing or not valid_annotation(proposed):

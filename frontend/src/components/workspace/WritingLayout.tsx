@@ -16,9 +16,6 @@ import { EmptyState, StatusMessage } from "../ui/StatusMessage";
 import ConversationPanel from "./ConversationPanel";
 import ResizeHandle from "./ResizeHandle";
 import Paper from "./Paper";
-import WorkspaceModulePaper from "./WorkspaceModulePaper";
-import { useWorkspaceModulesStore } from "../../state/workspaceModules";
-import { useModuleLibraryStore } from "../../state/moduleLibrary";
 import { useSourceLocationStore } from "../../state/sourceLocation";
 import { SourceNotice, ModuleSourceReader } from "../clues/SourceReader";
 import { navigate, useWorkspacePage } from "../../state/navigation";
@@ -30,24 +27,16 @@ import { STRUCTURE_PATH } from "../../api/structure";
 import EmptyWritingGuide from "../writing/EmptyWritingGuide";
 import { useRevisionPanelStore } from "../../state/revisions";
 
-const MODULE_REQUEST = "帮我判断这个故事还需要哪些长期资料，比如人物小传、故事背景；需要的话请创建并装入。";
-
 export default function WritingLayout({ onOpen }: { onOpen: () => void }) {
   const prefs = useLayoutStore();
   const { file, loading, currentId, fileLoading, openingPath, ready } = useWorkspaceStore();
   const page = useWorkspacePage();
   const running = useConversationsStore(runningConversation);
-  const selectedModule = useWorkspaceModulesStore(state => state.selected);
   const source = useSourceLocationStore(state => state.workspaceId === currentId ? state.location : null);
   const sourceId = useSourceLocationStore(state => state.workspaceId === currentId ? state.evidenceId : null);
-  const moduleAssembly = useModuleLibraryStore(state => state.workspaceId === currentId ? state.assembly : null);
   const writingPage = page?.kind === "writing" && page.workspaceId === currentId ? page : null;
   const chapterId = writingPage?.chapterId ?? null;
   const prosePath = writingPage?.prosePath ?? null;
-  // 模块内容是全书页的一种阅读态：地址栏选了章节或正文，阅读区就按章节与正文走。
-  const moduleBinding = !chapterId && !prosePath && selectedModule?.workspaceId === currentId
-    ? moduleAssembly?.bindings.find(binding => binding.id === selectedModule.bindingId)
-    : undefined;
   const workbench = useWritingStore(state => state.workspaceId === currentId ? state.workbench : null);
   const writingLoading = useWritingStore(state => state.workspaceId === currentId ? state.loading : false);
   const writingError = useWritingStore(state => state.workspaceId === currentId ? state.error : null);
@@ -132,22 +121,15 @@ export default function WritingLayout({ onOpen }: { onOpen: () => void }) {
 
   function selectStructure() {
     if (!currentId) return;
-    leaveModule();
     navigate({ kind: "writing", workspaceId: currentId, prosePath: STRUCTURE_PATH });
   }
   function selectChapter(id: string) {
     if (!currentId) return;
-    leaveModule();
     navigate({ kind: "writing", workspaceId: currentId, chapterId: id });
   }
   function selectProse(path: string) {
     if (!currentId) return;
-    leaveModule();
     navigate({ kind: "writing", workspaceId: currentId, prosePath: path });
-  }
-  /** 模块内容是全书页上的阅读态：作者选了章节或正文，就退出它。 */
-  function leaveModule() {
-    if (useWorkspaceModulesStore.getState().selected) useWorkspaceModulesStore.getState().close();
   }
   function closeChat() {
     if (compact) setCompactChat(false);
@@ -192,11 +174,6 @@ export default function WritingLayout({ onOpen }: { onOpen: () => void }) {
   function chooseStarter(text: string) {
     prefillChat(text);
   }
-  function askForModules() {
-    prefillChat(MODULE_REQUEST);
-    // 窄屏时侧栏是覆盖层，填完草稿就退回对话并收起覆盖层。
-    if (!canDockDirectory) setDirectory(false);
-  }
   /** 结构尚未建立时，把作者带到对话；第一版结构必须由模型写入。 */
   function askForStructure() {
     prefillChat("请帮我整理并保存这本书的全书结构，这轮先不写正文。");
@@ -213,7 +190,6 @@ export default function WritingLayout({ onOpen }: { onOpen: () => void }) {
         : <EmptyState action={<Button variant="primary" onClick={onOpen}>打开 / 新建</Button>}>打开一个作品目录</EmptyState>;
     }
     if (source?.source.kind === "module") return <ModuleSourceReader />;
-    if (moduleBinding) return <WorkspaceModulePaper key={`${currentId}:${moduleBinding.id}`} workspaceId={currentId} binding={moduleBinding} />;
     if (writingPage?.sourceId) return <Paper file={file} openingPath={openingPath} fileLoading={fileLoading} busy={loading} />;
     if (chapterId) {
       if (chapter) {
@@ -279,7 +255,6 @@ export default function WritingLayout({ onOpen }: { onOpen: () => void }) {
             onStructure={selectStructure}
             onChapter={selectChapter}
             onProse={selectProse}
-            onAskModules={askForModules}
             onAskStructure={askForStructure}
             planRevision={workbench?.plan_revision ?? null}
           />

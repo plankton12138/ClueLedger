@@ -240,3 +240,91 @@ def test_inconsistent_structure_text_cannot_support_semantic_pass(tmp_path):
     output = report(run_cli(tmp_path, evidence, human=human_passes()))
     assert output["verdict"] == "inconclusive"
     assert by_check(output)["usable_structure"]["verdict"] == "unknown"
+
+
+@pytest.mark.parametrize(
+    ("field", "bad_value"),
+    [
+        ("prose_text", 123),
+        ("workspace_texts", None),
+        ("workspace_texts", {"../evil.md": "x"}),
+        ("workspace_texts", {"正文\\0001.md": "x"}),
+        ("workspace_texts", {"正文/0001.md": 123}),
+    ],
+)
+def test_validate_evidence_rejects_malformed_workspace_texts_and_prose_text(
+    tmp_path, field, bad_value
+):
+    evidence = good_evidence()
+    evidence[field] = bad_value
+    result = run_cli(tmp_path, evidence)
+    assert result.returncode == 2
+    assert not result.stdout
+
+
+def test_semantic_evidence_verifies_workspace_texts_and_preserves_t01_refs(tmp_path):
+    from eval.benchmark.evaluate import (
+        judge_inputs,
+        read_json,
+        semantic_evidence,
+        validate_evidence,
+    )
+
+    task = read_json(ROOT / "eval" / "benchmark" / "tasks" / "t01.json")
+    # Even when workspace_texts contains STRUCTURE.md, T01 keeps exact legacy refs.
+    t01_evidence = {
+        **good_evidence(),
+        "workspace_texts": {"STRUCTURE.md": STRUCTURE},
+    }
+    validate_evidence(task, t01_evidence)
+    content, refs, missing = semantic_evidence(
+        task["llm_graders"]["usable_structure"], t01_evidence
+    )
+    assert missing == ""
+    assert refs == ["workspace_after/STRUCTURE.md", "structure_text"]
+    assert content == {"structure_text": STRUCTURE}
+
+    # Multi-file / chapter change without STRUCTURE.md modification.
+    chapter_path = "正文/0001 雪夜抵达.md"
+    chapter_text = "# 第1章 雪夜抵达\n\n雪落下来。"
+    chapter_hash = hashlib.sha256(chapter_text.encode("utf-8")).hexdigest()
+    chapter_evidence = {
+        "task_id": "T01",
+        "task_revision": 1,
+        "preflight": {"valid": True},
+        "workspace_before": {"STRUCTURE.md": STRUCTURE_HASH},
+        "workspace_after": {"STRUCTURE.md": STRUCTURE_HASH, chapter_path: chapter_hash},
+        "structure_text": STRUCTURE,
+        "workspace_texts": {chapter_path: chapter_text},
+        "prose_text": chapter_text,
+        "assistant_reply": "已完成第一章。",
+    }
+    validate_evidence(task, chapter_evidence)
+    packet = judge_inputs(task, chapter_evidence)
+    usable = packet["inputs"]["usable_structure"]
+    assert usable["evidence"]["structure_text"] == STRUCTURE
+    assert usable["evidence"]["workspace_texts"] == {chapter_path: chapter_text}
+    assert f"workspace_after/{chapter_path}" in usable["evidence_refs"]
+    assert f"workspace_texts/{chapter_path}" in usable["evidence_refs"]
+
+    # Chapter-only workspace without STRUCTURE.md at all.
+    chapter_only = {
+        "task_id": "T01",
+        "task_revision": 1,
+        "preflight": {"valid": True},
+        "workspace_before": {},
+        "workspace_after": {chapter_path: chapter_hash},
+        "workspace_texts": {chapter_path: chapter_text},
+        "assistant_reply": "已完成第一章。",
+    }
+    content_only, refs_only, missing_only = semantic_evidence(
+        task["llm_graders"]["usable_structure"], chapter_only
+    )
+    assert missing_only == ""
+    assert content_only == {"workspace_texts": {chapter_path: chapter_text}}
+    assert refs_only == [f"workspace_after/{chapter_path}", f"workspace_texts/{chapter_path}"]
+
+    # Tampered workspace_texts must fail digest check and be reported missing.
+    tampered = {**chapter_only, "workspace_texts": {chapter_path: "被篡改的正文"}}
+    _, _, missing_tampered = semantic_evidence(task["llm_graders"]["usable_structure"], tampered)
+    assert "does not match snapshot digest" in missing_tampered

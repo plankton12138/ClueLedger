@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { post, type TaskDetail, type TaskKey, taskUrl, useResource } from "./api";
-import { Data, Drawer, navigate, Notice } from "./ui";
+import { Drawer, navigate, Notice } from "./ui";
 
 type Preflight = { model?: string; connection_id?: string; evaluator_version?: string; product_version?: string } & (
   { valid: true; approval_token: string } | { valid: false; reason?: string }
@@ -79,7 +79,13 @@ function Configuration({ selection, baseline, onClose, setStarting }: {
       <strong>{scenario?.title ?? selection.task_id}</strong>
       <p className="muted">{selection.library_id} / {selection.task_id} · r{selection.revision}</p>
       {scenario && <p>{scenario.description}</p>}
-      {scenario && <Data value={scenario.environment} />}
+      {scenario && <p className="wb-env-line muted">
+        {[
+          scenario.environment?.entrypoint === "workspace_chat" || !scenario.environment?.entrypoint ? "写作台对话" : String(scenario.environment.entrypoint),
+          "隔离作品与模块库",
+          scenario.environment?.model === "online" || !scenario.environment?.model ? "在线模型" : String(scenario.environment.model),
+        ].join(" · ")}
+      </p>}
       {baseline && <p>对比基线 · <code>{baseline}</code></p>}
     </div>
     {!runnable && task.data && <p role="status" className="wb-error">不可运行 · {task.data.reason ?? "未配置 Runner 或此修订不受支持。"}</p>}
