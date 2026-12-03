@@ -156,8 +156,6 @@ def test_special_chapters_use_explicit_names(path: str, expected: str) -> None:
 # -- 人物标签 ---------------------------------------------------------------
 
 
-
-
 def test_catalog_and_read_share_display_fields(tmp_path: Path) -> None:
     workspace = Workspace.create(tmp_path / "雪山旅馆")
     workspace.write("正文/0001 暴雪来客.md", "# 雪山旅馆\n\n正文。\n", expected_digest=None)

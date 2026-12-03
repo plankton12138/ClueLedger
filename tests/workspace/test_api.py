@@ -654,8 +654,6 @@ def test_draft_context_rejects_unmanaged_reference(tmp_path: Path) -> None:
     assert response.json()["error"]["code"] == "CONVERSATION_UI_TARGET_INVALID"
 
 
-
-
 def test_state_endpoint_switches_domains(tmp_path: Path) -> None:
     """同一个入口按 domain 返回不同状态域，各有自己的形状。"""
     client = _client(tmp_path)

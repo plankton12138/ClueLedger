@@ -35,8 +35,6 @@ def evidence(workspace, path=FIRST):
     return ObservedEvidence(path, src.digest, start, len(src.text), src.text[start:])
 
 
-
-
 def test_selected_chapter_filters_all_state_domains(setup):
     workspace, _, stores, _ = setup
     ev = evidence(workspace, LATER)
@@ -51,10 +49,6 @@ def test_selected_chapter_filters_all_state_domains(setup):
         assert secret not in early.text
     late = build_turn_assembly(workspace, as_of_chapter=9, **stores)
     assert {"timeline", "clues"} <= {p.key for p in late.parts}
-
-
-
-
 
 
 def test_future_resolution_is_open_when_revising_early_chapter(setup):

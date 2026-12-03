@@ -80,9 +80,7 @@ def _format_tokens(count: int) -> str:
     return f"{count:,}"
 
 
-def format_sse(
-    event_name: str, payload: JsonObject, event_id: int | None = None
-) -> str:
+def format_sse(event_name: str, payload: JsonObject, event_id: int | None = None) -> str:
     """Serialize one Server-Sent Events frame."""
     lines: list[str] = []
     if event_id is not None:
@@ -167,9 +165,7 @@ class LiveRunState:
         for entry in list(self._subscribers):
             loop, queue = entry
             try:
-                loop.call_soon_threadsafe(
-                    queue.put_nowait, (event_name, event_id, payload)
-                )
+                loop.call_soon_threadsafe(queue.put_nowait, (event_name, event_id, payload))
             except RuntimeError:
                 stale.append(entry)
         for entry in stale:
@@ -214,9 +210,7 @@ class LiveRunState:
             else None
         )
         req_totals = [
-            req["total_tokens"]
-            for req in self._context_requests
-            if "total_tokens" in req
+            req["total_tokens"] for req in self._context_requests if "total_tokens" in req
         ]
         peak_context_tokens = (
             max(self._span_inputs)
@@ -262,19 +256,14 @@ class LiveRunState:
         )
         context_breakdown: JsonObject | None = None
         if peak_estimate is not None and any(
-            key in peak_estimate
-            for key in ("system_tokens", "tool_tokens", "message_tokens")
+            key in peak_estimate for key in ("system_tokens", "tool_tokens", "message_tokens")
         ):
             context_breakdown = {
-                key: peak_estimate[key]
-                for key in CONTEXT_BREAKDOWN_KEYS
-                if key in peak_estimate
+                key: peak_estimate[key] for key in CONTEXT_BREAKDOWN_KEYS if key in peak_estimate
             }
 
         known = self._tool_calls_succeeded + self._tool_calls_failed
-        tool_success_rate = (
-            round(self._tool_calls_succeeded / known, 4) if known > 0 else None
-        )
+        tool_success_rate = round(self._tool_calls_succeeded / known, 4) if known > 0 else None
         by_tool = [
             {
                 "name": bucket["name"],
@@ -292,18 +281,12 @@ class LiveRunState:
 
         return {
             "duration_ms": self._elapsed_ms_locked(),
-            "model_duration_ms": (
-                self._model_duration_ms if self._has_model_duration else None
-            ),
-            "tool_duration_ms": (
-                self._tool_duration_ms if self._has_tool_duration else None
-            ),
+            "model_duration_ms": (self._model_duration_ms if self._has_model_duration else None),
+            "tool_duration_ms": (self._tool_duration_ms if self._has_tool_duration else None),
             "input_tokens": input_tokens,
             "output_tokens": output_tokens,
             "total_tokens": total_tokens,
-            "cache_read_tokens": (
-                self._cache_read_tokens if self._has_cache else None
-            ),
+            "cache_read_tokens": (self._cache_read_tokens if self._has_cache else None),
             "usage_partial": self._usage_partial,
             "peak_context_tokens": peak_context_tokens,
             "final_context_tokens": final_context_tokens,
@@ -431,9 +414,7 @@ class LiveRunState:
                     window = estimate.get("context_window_tokens")
                     if window and window > 0:
                         pct = round(total / window * 100, 1)
-                        preview_parts.append(
-                            f"估算上下文 {_format_tokens(total)} ({pct:g}%)"
-                        )
+                        preview_parts.append(f"估算上下文 {_format_tokens(total)} ({pct:g}%)")
                     else:
                         preview_parts.append(f"估算上下文 {_format_tokens(total)}")
                 if trimmed:
@@ -458,9 +439,7 @@ class LiveRunState:
                 if bool(row.get("request_trim")) or reason == "context_overflow":
                     self._context_trimmed_count += 1
                 reason_text = redact_preview(str(reason), limit=120) if reason else None
-                self._current_activity = (
-                    f"模型请求重试中（第 {self._model_retries} 次重试）"
-                )
+                self._current_activity = f"模型请求重试中（第 {self._model_retries} 次重试）"
                 self._append_log_locked(
                     kind="retry",
                     title=f"模型请求重试 #{self._model_retries}",
@@ -500,20 +479,14 @@ class LiveRunState:
                 status = str(row.get("status") or "completed")
                 parts: list[str] = []
                 if usage and "input" in usage:
-                    out_text = (
-                        _format_tokens(usage["output"]) if "output" in usage else "—"
-                    )
-                    parts.append(
-                        f"入 {_format_tokens(usage['input'])} / 出 {out_text}"
-                    )
+                    out_text = _format_tokens(usage["output"]) if "output" in usage else "—"
+                    parts.append(f"入 {_format_tokens(usage['input'])} / 出 {out_text}")
                 if duration is not None:
                     parts.append(f"{duration / 1000:.1f}s" if duration >= 1000 else f"{duration}ms")
                 self._append_log_locked(
                     kind="model",
                     title=(
-                        f"模型请求完成（{status}）"
-                        if status != "completed"
-                        else "模型请求完成"
+                        f"模型请求完成（{status}）" if status != "completed" else "模型请求完成"
                     ),
                     level="error" if status in ("failed", "error") else "info",
                     preview=" · ".join(parts) if parts else None,
@@ -561,9 +534,7 @@ class LiveRunState:
                 else:
                     self._failed_tools.discard(tool_name)
 
-                is_gate = bool(
-                    not ok and error_code and error_code.startswith(GATE_ERROR_PREFIXES)
-                )
+                is_gate = bool(not ok and error_code and error_code.startswith(GATE_ERROR_PREFIXES))
                 if is_gate:
                     self._gate_blocked_count += 1
 
@@ -666,9 +637,7 @@ class LiveRunState:
                 return
             self._done = True
             self._terminal_status = status
-            self._phase = (
-                status if status in PHASE_LABELS else "failed"
-            )
+            self._phase = status if status in PHASE_LABELS else "failed"
             self._current_activity = PHASE_LABELS.get(self._phase, status)
             if metrics is not None:
                 self._final_metrics = dict(metrics)
@@ -701,9 +670,7 @@ class LiveRunState:
 
     async def subscribe(self, after: int = 0) -> AsyncIterator[str]:
         loop = asyncio.get_running_loop()
-        queue: asyncio.Queue[tuple[str, int | None, JsonObject] | None] = (
-            asyncio.Queue()
-        )
+        queue: asyncio.Queue[tuple[str, int | None, JsonObject] | None] = asyncio.Queue()
         with self._lock:
             snapshot = self._state_payload_locked()
             missed = [entry for entry in self._logs if entry["seq"] > after]

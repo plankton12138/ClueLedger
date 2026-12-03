@@ -245,9 +245,10 @@ test("宽阅读视图保留同一回复，复制失败提供原文，关闭返�
   const text = "# 雨夜回复\n\n侦探在港口核对了潮汐表。";
   await page.route(`${base}/conversations/c1/messages?*`, route => route.fulfill({ json: { events: [
     { seq: 1, at: "", type: "turn_started", turn_id: "t1", text: "核对潮汐" },
-    { seq: 2, at: "", type: "assistant_message", turn_id: "t1", text },
-    { seq: 3, at: "", type: "run_finished", turn_id: "t1", status: "completed", recording: "no_change", changed_paths: [] },
-  ], last_seq: 3, active_turn: null, revision: "r1" } }));
+    { seq: 2, at: "", type: "assistant_block_finished", turn_id: "t1", message_id: "m1", block_id: "b1", kind: "text", text, completion: "complete" },
+    { seq: 3, at: "", type: "assistant_message", turn_id: "t1", message_id: "m1", text },
+    { seq: 4, at: "", type: "run_finished", turn_id: "t1", status: "completed", recording: "no_change", changed_paths: [] },
+  ], last_seq: 4, active_turn: null, revision: "r1" } }));
   await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: () => Promise.reject(new Error("blocked")) } }));
   await page.goto(`/#/workspaces/${book.id}/writing`);
   const trigger = page.getByRole("button", { name: "展开阅读", exact: true }); await trigger.click();

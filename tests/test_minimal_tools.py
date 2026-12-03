@@ -217,9 +217,7 @@ def test_minimal_version_log_diff_show_and_non_destructive_restore(tmp_path: Pat
         assert "第一版正文" in show_res.details["text"]
 
         # Full workspace restore to v1 removes chapter 2 and restores chapter 1
-        restored = await tools3["version"].execute(
-            "c8", {"action": "restore", "commit": v1_commit}
-        )
+        restored = await tools3["version"].execute("c8", {"action": "restore", "commit": v1_commit})
         assert restored.details["restored_commit"] == v1_commit
         assert "正文/0001 雪见峠.md" in restored.details["paths"]
         assert "正文/0002 晚饭.md" in restored.details["paths"]

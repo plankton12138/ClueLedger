@@ -105,8 +105,6 @@ def test_summary_reports_profile_and_usage(tmp_path: Path) -> None:
     assert summary["skipped"] == []
 
 
-
-
 def test_workspace_state_root_keeps_previous_path(tmp_path: Path) -> None:
     assert workspace_state_root(tmp_path, "w1") == tmp_path / "workspaces" / "w1"
 

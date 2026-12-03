@@ -256,9 +256,7 @@ def _build_review_tools(
     review_targets: Sequence[str] = (),
     review_store: ReviewStore | None = None,
 ) -> list[AgentTool]:
-    read_only_tools = [
-        tool for tool in build_minimal_tools(workspace, run) if tool.name == "read"
-    ]
+    read_only_tools = [tool for tool in build_minimal_tools(workspace, run) if tool.name == "read"]
 
     async def save_review_report(
         tool_call_id: str,

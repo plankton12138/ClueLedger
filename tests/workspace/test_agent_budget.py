@@ -66,7 +66,7 @@ def _text_turn(text: str) -> list[Any]:
 
 
 def _read_chapter() -> list[Any]:
-    return _tool_turn(ToolCall(id="c1", name="read_file", arguments={"path": "正文/0001 雨夜.md"}))
+    return _tool_turn(ToolCall(id="c1", name="read", arguments={"path": "正文/0001 雨夜.md"}))
 
 
 def _setup(tmp_path: Path) -> tuple[Workspace, RunContext]:
@@ -102,7 +102,7 @@ async def test_tool_result_reports_remaining_model_rounds(tmp_path: Path) -> Non
     async for _ in harness.prompt("读一下第一章"):
         pass
 
-    payload = _tool_payload(provider, tool="read_file")
+    payload = _tool_payload(provider, tool="read")
     assert payload["execution_budget"]["remaining_model_rounds"] == 3
 
 
@@ -122,7 +122,7 @@ async def test_low_budget_adds_a_closing_notice(tmp_path: Path) -> None:
     async for _ in harness.prompt("读一下第一章"):
         pass
 
-    payload = _tool_payload(provider, tool="read_file")
+    payload = _tool_payload(provider, tool="read")
     assert payload["execution_budget"]["remaining_model_rounds"] == 1
     assert "不要再开始新的修改批次" in payload["execution_budget"]["notice"]
 

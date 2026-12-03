@@ -197,9 +197,7 @@ def compute_run_metrics(
     span_cache_reads = [u["cache_read"] for u in span_usages if u is not None and "cache_read" in u]
 
     input_tokens = (
-        clean_top["input"]
-        if "input" in clean_top
-        else (sum(span_inputs) if span_inputs else None)
+        clean_top["input"] if "input" in clean_top else (sum(span_inputs) if span_inputs else None)
     )
     output_tokens = (
         clean_top["output"]
@@ -216,9 +214,7 @@ def compute_run_metrics(
         if input_tokens is not None and output_tokens is not None
         else None
     )
-    span_partial = any(
-        u is None or "input" not in u or "output" not in u for u in span_usages
-    )
+    span_partial = any(u is None or "input" not in u or "output" not in u for u in span_usages)
     usage_partial = bool(clean_top.get("partial")) or span_partial
 
     loop_count = sum(1 for row in events if row.get("kind") == "loop")
@@ -228,9 +224,7 @@ def compute_run_metrics(
         loop_count
         if loop_count > 0
         else (
-            sum(1 for row in model_events if not row.get("retry_of_span_id"))
-            if model_events
-            else 0
+            sum(1 for row in model_events if not row.get("retry_of_span_id")) if model_events else 0
         )
     )
 
@@ -263,11 +257,7 @@ def compute_run_metrics(
             failed_tools.discard(name)
 
         error_code = row.get("error_code")
-        if (
-            is_failed
-            and isinstance(error_code, str)
-            and error_code.startswith(GATE_ERROR_PREFIXES)
-        ):
+        if is_failed and isinstance(error_code, str) and error_code.startswith(GATE_ERROR_PREFIXES):
             tool_blocked_count += 1
 
         bucket = by_tool_map.setdefault(
@@ -329,14 +319,10 @@ def compute_run_metrics(
         None,
     )
     peak_context_tokens = (
-        max(span_inputs)
-        if span_inputs
-        else (max(req_totals) if req_totals else None)
+        max(span_inputs) if span_inputs else (max(req_totals) if req_totals else None)
     )
     final_context_tokens = (
-        span_final
-        if span_final is not None
-        else (req_totals[-1] if req_totals else None)
+        span_final if span_final is not None else (req_totals[-1] if req_totals else None)
     )
     context_window_tokens = next(
         (

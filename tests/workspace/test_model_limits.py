@@ -98,8 +98,6 @@ def test_smaller_explicit_input_limit_wins() -> None:
     assert limits.input_limit() == 32_000
 
 
-
-
 def test_limits_are_per_exact_model_not_per_prefix() -> None:
     """名称前缀相同不代表容量相同；未配置的模型就是未知。"""
     provider = profile(metadata={"deepseek-chat": ModelCapacity(context_window_tokens=131_072)})
@@ -249,10 +247,6 @@ def test_provider_reported_capacity_beats_catalog_and_fills_remaining_fields() -
     assert limits.max_output_tokens == 8_192
 
 
-
-
-
-
 def test_revision_changes_when_capacity_changes() -> None:
     """指纹要跟着容量变，否则改完配置仍会复用旧估算。"""
     small = resolve_model_limits(
@@ -293,8 +287,6 @@ def test_revision_distinguishes_models_on_the_same_connection() -> None:
 def test_non_positive_capacity_is_rejected(field: str, value: int) -> None:
     with pytest.raises(ValueError, match="MODEL_LIMITS_INVALID"):
         ModelCapacity(**{field: value})
-
-
 
 
 def test_booleans_are_not_accepted_as_capacity() -> None:
@@ -432,8 +424,6 @@ def test_config_reads_provider_reported_capacity(tmp_path) -> None:
     assert limits.source == "metadata"
     assert limits.context_window_tokens == 64_000
     assert limits.max_output_tokens == 8_192
-
-
 
 
 def test_snapshot_carries_the_limits_of_its_own_model() -> None:

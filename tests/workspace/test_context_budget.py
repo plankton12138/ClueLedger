@@ -27,16 +27,6 @@ def _workspace(tmp_path: Path) -> Workspace:
     return workspace
 
 
-
-
-
-
-
-
-
-
-
-
 def test_partition_budget_counts_the_rendered_title() -> None:
     """预算比较的是实际渲染文本；``## 段落`` 这些字符也占位。"""
     header = len("## 段落\n\n")

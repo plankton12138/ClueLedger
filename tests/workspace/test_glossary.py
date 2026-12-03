@@ -69,8 +69,6 @@ def _term(workspace: Workspace, *, term: str = "雪山旅馆", chapter: int = 1)
     )
 
 
-
-
 def test_published_term_carries_its_evidence(tmp_path: Path) -> None:
     workspace = _workspace(tmp_path)
     store = GlossaryStore(tmp_path / "state")
@@ -99,8 +97,6 @@ def test_stale_term_is_dropped_with_a_warning(tmp_path: Path) -> None:
     state = build_glossary(workspace, store)
     assert all(term.term != "雪山旅馆" for term in state.terms)
     assert any("已失效" in warning for warning in state.warnings)
-
-
 
 
 def test_term_introduced_later_is_not_listed_yet(tmp_path: Path) -> None:

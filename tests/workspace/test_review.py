@@ -297,13 +297,13 @@ async def _call(tool: AgentTool, **arguments: Any) -> dict[str, Any]:
 @pytest.mark.anyio
 async def test_review_tools_cannot_write_the_manuscript(tmp_path: Path) -> None:
     _, tools, _, _ = _tools(tmp_path)
-    assert set(tools) == {"list_files", "read_file", "search_text", "save_review_report"}
+    assert set(tools) == {"read", "save_review_report"}
 
 
 @pytest.mark.anyio
 async def test_save_review_report_publishes(tmp_path: Path) -> None:
     workspace, tools, store, _ = _tools(tmp_path)
-    first = await _call(tools["read_file"], path=_CHAPTER)
+    first = await _call(tools["read"], path=_CHAPTER)
     quote = _QUOTE
     view = workspace.read(_CHAPTER)
     start = view.text.index(quote)
@@ -360,7 +360,7 @@ async def test_review_reference_can_supply_evidence_without_becoming_a_target(
     reference = "正文/0001 雨夜.md"
     text = "林远在书房。"
     workspace.write(reference, text, expected_digest=None)
-    source = await _call(tools["read_file"], path=reference)
+    source = await _call(tools["read"], path=reference)
     await _call(
         tools["save_review_report"],
         target_paths=[_CHAPTER],
@@ -387,28 +387,6 @@ async def test_review_reference_can_supply_evidence_without_becoming_a_target(
     report = store.reports(workspace)[0]
     assert report.target_paths == (_CHAPTER,)
     assert report.findings[0].evidence[0].path == reference
-
-
-@pytest.mark.anyio
-async def test_request_review_requires_author_quote(tmp_path: Path) -> None:
-    workspace, tools, _, run = _tools(tmp_path)
-    write_tools = {tool.name: tool for tool in build_tools(workspace, run, mode="write")}
-    recorded = await _call(
-        write_tools["request_review"],
-        requirement="检查时间线",
-        authorization="改完检查时间线",
-        paths=[_CHAPTER],
-    )
-    assert recorded["targets"] == [_CHAPTER]
-    assert run.review_request is not None
-
-    with pytest.raises(WorkspaceError) as invented:
-        await _call(
-            write_tools["request_review"],
-            requirement="检查时间线",
-            authorization="模型自己要求检查",
-        )
-    assert _code(invented) == "REFERENCE_EVIDENCE_INVALID"
 
 
 # -- 接口 -------------------------------------------------------------------

@@ -233,8 +233,6 @@ def test_uninstalled_module_is_reported_not_silently_queried(tmp_path: Path) -> 
     assert any("不在本轮装配" in warning for warning in view["warnings"])
 
 
-
-
 def test_story_events_keep_testimony_and_support_entity_filter(tmp_path: Path) -> None:
     library = _library(tmp_path)
     workspace = _workspace(tmp_path)

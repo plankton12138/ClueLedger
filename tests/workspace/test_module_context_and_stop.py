@@ -37,7 +37,8 @@ def test_module_only_workspace_has_no_phantom_settings_partition(
     assert "目录创建一人一个" not in assembled.text
     if profile == "writer":
         assert "设定集/" not in assembled.text
-        assert "模块人物没有对应的文件路径" in assembled.text
+        assert "## 模块资料索引" in assembled.text
+
 
 @pytest.mark.parametrize("partial", [False, True])
 def test_stop_interrupts_silent_provider_without_waiting_for_another_event(

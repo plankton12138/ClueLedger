@@ -329,6 +329,7 @@ def build_minimal_tools(workspace: Workspace, run: RunContext) -> list[AgentTool
         )
         payload: dict[str, Any] = {
             "path": view.path,
+            "digest": view.digest,
             "total_lines": view.text.count("\n") + 1,
             "total_chars": len(view.text),
             "start_line": chunk.start_line,
@@ -540,6 +541,7 @@ def build_minimal_tools(workspace: Workspace, run: RunContext) -> list[AgentTool
             )
 
         if action == "diff":
+            sha: str | None
             if commit and commit.strip():
                 sha = repo.resolve_commit(commit)
                 diff = repo.commit_diff(sha)

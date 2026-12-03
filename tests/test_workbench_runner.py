@@ -1187,12 +1187,9 @@ def test_live_run_state_previews_redaction_and_runner_cancel(
     )
     assert all("must-not-show" not in (entry["preview"] or "") for entry in logs)
     assert all("mysecret999999" not in (entry["preview"] or "") for entry in logs)
+    assert any(entry["kind"] == "gate" and entry["level"] == "warn" for entry in logs)
     assert any(
-        entry["kind"] == "gate" and entry["level"] == "warn" for entry in logs
-    )
-    assert any(
-        entry["kind"] == "reply" and "简短内容预览" in (entry["preview"] or "")
-        for entry in logs
+        entry["kind"] == "reply" and "简短内容预览" in (entry["preview"] or "") for entry in logs
     )
 
     live_metrics = live.metrics_snapshot()

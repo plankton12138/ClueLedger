@@ -119,9 +119,7 @@ def trace_view(rows: list[JsonObject]) -> JsonObject:
         event_id = str(raw.get("event_id") or raw.get("seq") or position)
         current_at = _instant(raw["at"])
         delay = (
-            round((current_at - started).total_seconds() * 1000)
-            if current_at and started
-            else None
+            round((current_at - started).total_seconds() * 1000) if current_at and started else None
         )
         name = str(
             raw.get("tool") or raw.get("path") or ("模型请求" if kind == "model" else event_type)

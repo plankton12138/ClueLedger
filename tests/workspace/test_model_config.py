@@ -135,8 +135,6 @@ def test_unknown_catalog_id_is_read_as_custom(tmp_path: Path) -> None:
 # -- 旧配置与空配置 ---------------------------------------------------------
 
 
-
-
 def test_empty_provider_list_is_a_valid_saved_state(tmp_path: Path) -> None:
     """删掉最后一个连接后磁盘是空列表；重启仍然是「没有连接」，不是损坏。"""
     path = _write(tmp_path / "config.yaml", "providers: []\nselection_mode: none\n")
@@ -146,8 +144,6 @@ def test_empty_provider_list_is_a_valid_saved_state(tmp_path: Path) -> None:
 
     assert config.providers == []
     assert load_server_config(path).selection_mode == "none"
-
-
 
 
 def test_new_fields_round_trip(tmp_path: Path) -> None:

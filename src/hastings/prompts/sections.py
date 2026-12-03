@@ -91,6 +91,8 @@ def history_facts_text(facts: str) -> str:
 CATALOG_CHAPTERS_HEAD = "### 正文"
 CATALOG_MISSING = "（缺失）"
 CATALOG_NO_CHAPTERS = "- （还没有章节）"
+
+
 def catalog_warning_note(warning: str) -> str:
     """章节条目元信息有问题时，在目录行下缩进说明，不改条目本身。"""
     return f"  （命名提示：{warning}）"
@@ -99,7 +101,6 @@ def catalog_warning_note(warning: str) -> str:
 def catalog_truncated_note(total: int, kept: int) -> str:
     """目录超出预览长度时只列前几项，并说明其余条目怎么继续查看。"""
     return f"（目录较长：共 {total} 个文件，这里只列出前 {kept} 个；其余用 list_files 分页查看）"
-
 
 
 IDEAS_HEAD = "作者本轮选中的灵感（按修订冻结；是作者笔记，不是正文事实）："

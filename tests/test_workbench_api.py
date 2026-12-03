@@ -144,20 +144,6 @@ def test_final_summary_write_failure_recovers_published_terminal_run(
         assert updated["run"]["model"] == "local-fixture"
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 @pytest.fixture
 def client(tmp_path):
     manifest = tmp_path / "index.json"
@@ -734,9 +720,7 @@ def test_run_sse_stream_and_cancel_endpoint(tmp_path: Path):
 
         # Cancel requires local intent header and rejects non-active runs with 409.
         assert client.post("/api/runs/run-live-1/cancel").status_code == 403
-        assert (
-            client.post("/api/runs/run-done-1/cancel", headers=INTENT).status_code == 409
-        )
+        assert client.post("/api/runs/run-done-1/cancel", headers=INTENT).status_code == 409
 
         # Cancelling the active run sets cancel_event and updates live state.
         cancelled = client.post("/api/runs/run-live-1/cancel", headers=INTENT)

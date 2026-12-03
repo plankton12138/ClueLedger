@@ -6,6 +6,7 @@ import json
 from collections.abc import Sequence
 
 __all__ = [
+    "PROBE_ECHO_PARAM_DESCRIPTION",
     "PROBE_TOOL_DESCRIPTION",
     "REVIEW_PARAMETERS_REQUIREMENT_PARAM_DESCRIPTION",
     "REVIEW_TARGET_PATHS_PARAM_DESCRIPTION",
@@ -15,6 +16,7 @@ __all__ = [
 ]
 
 PROBE_TOOL_DESCRIPTION = "连接测试用的固定工具：无论收到什么参数，都返回 pong。"
+PROBE_ECHO_PARAM_DESCRIPTION = "任意字符串"
 
 REVIEW_TARGET_PATHS_PARAM_DESCRIPTION = "本轮允许的检查目标；参考文件不放入此列表"
 REVIEW_PARAMETERS_REQUIREMENT_PARAM_DESCRIPTION = "作者的检查要求（原话或摘要）"
