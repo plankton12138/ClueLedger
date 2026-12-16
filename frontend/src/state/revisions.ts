@@ -1,11 +1,14 @@
-/**
- * 写作工作区的打开状态。
- *
- * 对话栏用「对话 / 本章修订 / 写作约定」切换视图，回执只负责带入目标。
- * `autoAnalyze` 表示打开时请求分析，已有结果或正在进行的分析由内容区恢复。
- */
-
 import { create } from "zustand";
+import { useWritingStore } from "./writing";
+import { useWorkspaceStore } from "./workspace";
+
+let navigationToken = 0;
+
+export async function preparePaperNavigation(workspaceId: string) {
+  const token = ++navigationToken;
+  const saved = await useWritingStore.getState().flushAndSeal(workspaceId);
+  return saved && navigationToken === token && useWorkspaceStore.getState().currentId === workspaceId;
+}
 
 export interface RevisionPanelTarget {
   workspaceId: string;
@@ -30,13 +33,18 @@ interface RevisionPanelStore {
 
 export const useRevisionPanelStore = create<RevisionPanelStore>(set => ({
   target: null,
-  open: input =>
+  open: async input => {
+    if (!await preparePaperNavigation(input.workspaceId)) return;
     set({
       target: {
         ...input,
         autoAnalyze: input.autoAnalyze ?? false,
         conversationId: input.conversationId ?? null,
       },
-    }),
-  close: () => set({ target: null }),
+    });
+  },
+  close: () => {
+    navigationToken++;
+    set({ target: null });
+  },
 }));

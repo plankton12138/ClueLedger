@@ -1,4 +1,4 @@
-"""库、模块、版本与条目的标识（0.8 B）。
+"""库、模块、版本与条目的标识。
 
 四层身份各有前缀，任何一层都不能靠名字代替 ID：``library_id/module_id/revision_id/entry_id``
 才是完整来源。条目标识由作者在头部写明，在模块内稳定；库、模块与版本由服务端分配。
@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 import secrets
 
-from hastings.workspace.errors import WorkspaceError
+from hastings.workspace.core.errors import WorkspaceError
 
 __all__ = ["IdKind", "is_id", "new_id", "normalize_entry_id", "source_path"]
 

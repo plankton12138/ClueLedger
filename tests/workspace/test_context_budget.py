@@ -13,10 +13,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from hastings.workspace import assembly
-from hastings.workspace.assembly import Partition, assemble
-from hastings.workspace.context import build_assembled_context
-from hastings.workspace.files import Workspace
+from hastings.workspace.context import assembly
+from hastings.workspace.context.assembly import Partition, assemble
+from hastings.workspace.context.builder import build_assembled_context
+from hastings.workspace.files.workspace import Workspace
 
 _CHAPTER = "正文/0001 雨夜.md"
 
@@ -68,18 +68,15 @@ def test_writer_limit_is_a_partition_character_budget() -> None:
         + assembly.CATALOG_BUDGET
         + assembly.STRUCTURE_INJECT_BUDGET
         + assembly.STYLE_INJECT_BUDGET
+        + assembly.REVISION_MEMORY_BUDGET
         + assembly.MODULES_BUDGET
         + assembly.MATERIALS_BUDGET
-        + assembly.STORY_BUDGET
         + assembly.IDEAS_BUDGET
         + assembly.INDEX_BUDGET
-        + assembly.GLOSSARY_BUDGET
-        + assembly.TIMELINE_BUDGET
-        + assembly.CLUES_BUDGET
         + assembly.LEDGER_INJECT_BUDGET
         + assembly.HISTORY_BUDGET
     )
-    assert writer == 75_100
+    assert writer == 65_400
 
 
 def test_modules_partition_is_optional_and_reports_why_it_was_skipped(tmp_path: Path) -> None:

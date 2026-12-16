@@ -1,4 +1,4 @@
-"""作品装配服务：把库里的精确版本装进作品（0.8 D）。
+"""作品装配服务：把库里的精确版本装进作品。
 
 装配只改作品 ``.clueledger/assembly.json``：记录 library/module/revision 与简单关联，
 不复制任何模块原文。装、卸、升级都要拿出确定的版本；库里发布了新版不会自动跟随，
@@ -22,9 +22,9 @@ from pathlib import Path
 
 from hastings.library.ids import new_id
 from hastings.library.modules import ModuleInfo, ModuleLibrary
-from hastings.workspace.errors import WorkspaceError
-from hastings.workspace.files import Workspace
-from hastings.workspace.module_assembly import AssemblyStore, Binding, ModuleRef
+from hastings.workspace.core.errors import WorkspaceError
+from hastings.workspace.files.workspace import Workspace
+from hastings.workspace.modules.assembly import AssemblyStore, Binding, ModuleRef
 
 __all__ = ["AssemblyService"]
 

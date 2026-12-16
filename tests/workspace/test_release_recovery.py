@@ -1,12 +1,11 @@
-"""1.0 S8：发布相关行为——备份恢复、重新登记、版本与可见名称。
+"""发布相关行为——备份恢复、重新登记、版本与可见名称。
 
-只走真实文件与账本；不调用模型。备份按用户实际操作来做：复制作品目录与状态目录，
+只走真实文件与状态；不调用模型。备份按用户实际操作来做：复制作品目录与状态目录，
 删掉原件后再从备份还原。
 """
 
 from __future__ import annotations
 
-import json
 import os
 import shutil
 import stat
@@ -18,10 +17,8 @@ import hastings
 from hastings.library import EntryDraft, ModuleLibrary
 from hastings.library.bindings import AssemblyService
 from hastings.server.file_app import create_workspace_app
-from hastings.workspace.clue_store import ClueLedgerStore
-from hastings.workspace.clues import create_clue_identity
-from hastings.workspace.files import Workspace
-from hastings.workspace.state import ConversationStore, RecentWorkspaces, workspace_state_root
+from hastings.workspace.chat.state import ConversationStore, RecentWorkspaces, workspace_state_root
+from hastings.workspace.files.workspace import Workspace
 
 ROOT = Path(__file__).resolve().parents[2]
 FIRST = "正文/0001 遗书.md"
@@ -49,23 +46,10 @@ def _book(root: Path) -> Workspace:
     return workspace
 
 
-def _ledger(root: Path) -> tuple[ClueLedgerStore, str]:
-    store = ClueLedgerStore(root)
-    clue_id = str(
-        create_clue_identity(
-            store,
-            title="公开的照片",
-            request_key="release-clue",
-            expected_revision=store.read().revision,
-        )["clue_id"]
-    )
-    return store, clue_id
-
-
 def _conversation(root: Path) -> str:
     store = ConversationStore(root)
     accepted = store.create_with_first_turn(
-        text="先看看这条线索。", request_key="release-chat", turn_id="release-chat-turn"
+        text="先看看这一章。", request_key="release-chat", turn_id="release-chat-turn"
     )
     store.append(
         accepted.conversation_id,
@@ -75,7 +59,7 @@ def _conversation(root: Path) -> str:
 
 
 def test_backup_copy_restores_workspace_and_state(tmp_path: Path) -> None:
-    """DS01：作品目录与应用状态一起备份、还原后，正文、账本与会话都能继续使用。"""
+    """作品目录与应用状态一起备份、还原后，正文与会话都能继续使用。"""
     registry = RecentWorkspaces(tmp_path / "state")
     client = TestClient(
         create_workspace_app(workspaces=registry, provider_factory=_no_model)  # type: ignore[arg-type]
@@ -86,11 +70,7 @@ def test_backup_copy_restores_workspace_and_state(tmp_path: Path) -> None:
     workspace_id = str(created["id"])
     _book(root)
     state_root = workspace_state_root(registry.root, workspace_id)
-    store, clue_id = _ledger(state_root)
     conversation_id = _conversation(state_root)
-    lineage = store.read().ledger
-    assert lineage is not None
-    before_lineage = lineage.workspace_lineage
 
     backup = tmp_path / "备份"
     shutil.copytree(root, backup / "作品")
@@ -110,11 +90,6 @@ def test_backup_copy_restores_workspace_and_state(tmp_path: Path) -> None:
     chapters = {item["path"] for item in files.json()["chapters"]}
     assert chapters >= {FIRST, SECOND}
 
-    ledger = ClueLedgerStore(state_root).read().ledger
-    assert ledger is not None
-    assert ledger.workspace_lineage == before_lineage
-    assert clue_id in ledger.clues
-
     messages = reopened.get(
         f"/api/file-workspaces/{workspace_id}/conversations/{conversation_id}/messages"
     )
@@ -122,15 +97,11 @@ def test_backup_copy_restores_workspace_and_state(tmp_path: Path) -> None:
     events = messages.json()["events"]
     assert any(event["type"] == "run_finished" for event in events)
 
-    # 数据格式与发布版本相互独立：版本升到 1.0.0 不等于账本格式变化。
-    raw = json.loads((state_root / "clue-ledger.json").read_text(encoding="utf-8"))
-    assert raw["schema_version"] == 3
-
 
 def test_backup_restores_module_library_identity(tmp_path: Path) -> None:
     workspace = _book(tmp_path / "book")
     state = tmp_path / "state"
-    _ledger(state)
+    state.mkdir(parents=True, exist_ok=True)
     library = ModuleLibrary(tmp_path / "library", cache_file=tmp_path / "cache.json")
     created = library.create_module(
         kind="plot",
@@ -165,7 +136,7 @@ def test_backup_restores_module_library_identity(tmp_path: Path) -> None:
 
 
 def test_prune_and_reregister_keeps_state(tmp_path: Path) -> None:
-    """DS03：目录暂时不在时清掉登记，放回后重新登记仍指向同一份状态。"""
+    """目录暂时不在时清掉登记，放回后重新登记仍指向同一份状态。"""
     registry = RecentWorkspaces(tmp_path / "state")
     client = TestClient(
         create_workspace_app(workspaces=registry, provider_factory=_no_model)  # type: ignore[arg-type]
@@ -175,7 +146,7 @@ def test_prune_and_reregister_keeps_state(tmp_path: Path) -> None:
     workspace_id = str(created["id"])
     _book(root)
     state_root = workspace_state_root(registry.root, workspace_id)
-    _, clue_id = _ledger(state_root)
+    conversation_id = _conversation(state_root)
 
     moved = tmp_path / "搬到别处"
     shutil.move(str(root), moved)
@@ -188,8 +159,10 @@ def test_prune_and_reregister_keeps_state(tmp_path: Path) -> None:
     assert again.status_code == 200, again.text
     assert again.json()["id"] == workspace_id
 
-    snapshot = ClueLedgerStore(state_root).read()
-    assert snapshot.ledger is not None and clue_id in snapshot.ledger.clues
+    messages = client.get(
+        f"/api/file-workspaces/{workspace_id}/conversations/{conversation_id}/messages"
+    )
+    assert messages.status_code == 200, messages.text
 
 
 def test_release_version_and_visible_name(tmp_path: Path) -> None:

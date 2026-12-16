@@ -13,15 +13,15 @@ from pathlib import Path
 import pytest
 from tests.workspace.test_chat import ScriptedProvider, _snapshot, _text_turn
 
-from hastings.workspace import idea_activity
-from hastings.workspace.activity import ActivityStore
-from hastings.workspace.errors import WorkspaceError
-from hastings.workspace.files import Workspace
-from hastings.workspace.idea_activity import IdeaActivityIndex
-from hastings.workspace.ideas import IdeaStore, IdeaUseDraft
-from hastings.workspace.materials import ContextRequest, ContextSnapshot, IdeaReference
-from hastings.workspace.service import RunResult, TurnInfo, TurnService
-from hastings.workspace.state import ConversationStore, workspace_state_root
+from hastings.workspace.chat.service import RunResult, TurnInfo, TurnService
+from hastings.workspace.chat.state import ConversationStore, workspace_state_root
+from hastings.workspace.context.materials import ContextRequest, ContextSnapshot, IdeaReference
+from hastings.workspace.core.errors import WorkspaceError
+from hastings.workspace.files.workspace import Workspace
+from hastings.workspace.ideas import activity as idea_activity
+from hastings.workspace.ideas.activity import IdeaActivityIndex
+from hastings.workspace.ideas.store import IdeaStore, IdeaUseDraft
+from hastings.workspace.ops.activity import ActivityStore
 
 STATE = "state"
 

@@ -1,4 +1,4 @@
-"""连接管理与选择（V04-9B）。
+"""连接管理与选择。
 
 设置界面不自己存一份模型配置：它编辑的是启动时真正使用的 ``config.yaml``。这个服务
 是那份文件的唯一写入口，因此三件容易出错的事都在这里收口：
@@ -54,7 +54,7 @@ from hastings.server.provider_config import (
     save_server_config,
 )
 from hastings.server.provider_runtime import MANAGED_APIS
-from hastings.workspace.errors import WorkspaceError
+from hastings.workspace.core.errors import WorkspaceError
 
 __all__ = [
     "ConfigView",

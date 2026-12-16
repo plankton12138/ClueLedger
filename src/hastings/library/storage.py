@@ -1,4 +1,4 @@
-"""全局模块库的磁盘状态与锁（0.8 B）。
+"""全局模块库的磁盘状态与锁。
 
 库是作者内容，不放在应用可清理的缓存里：``library.json`` 只记 ``library_id`` 与格式版本，
 模块与版本按目录展开，发布目录不可改写。这里只处理「文件在哪、怎么写、锁多久」，
@@ -25,8 +25,8 @@ from pathlib import Path
 from typing import Any, cast
 
 from hastings.library.ids import is_id, new_id
-from hastings.workspace.errors import WorkspaceError
-from hastings.workspace.locations import default_data_root
+from hastings.workspace.core.errors import WorkspaceError
+from hastings.workspace.core.locations import default_data_root
 
 __all__ = [
     "DEFAULT_LIBRARY_DIR",

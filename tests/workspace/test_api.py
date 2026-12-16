@@ -14,9 +14,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from hastings.server.file_app import create_workspace_app
-from hastings.workspace.directory_dialog import DirectoryPickerError
-from hastings.workspace.files import Workspace
-from hastings.workspace.state import ConversationStore, RecentWorkspaces, workspace_state_root
+from hastings.workspace.chat.state import ConversationStore, RecentWorkspaces, workspace_state_root
+from hastings.workspace.core.directory_dialog import DirectoryPickerError
+from hastings.workspace.files.workspace import Workspace
 
 
 def _unconfigured_model() -> tuple[object, str]:
@@ -501,7 +501,9 @@ def test_default_location_reports_the_documents_directory(
     """新建作品的默认父目录由服务端解析：浏览器不知道本机的文档目录在哪。"""
     documents = tmp_path / "Documents"
     documents.mkdir()
-    monkeypatch.setattr("hastings.workspace.api.default_workspace_root", lambda: documents)
+    monkeypatch.setattr(
+        "hastings.workspace.api.workspaces.default_workspace_root", lambda: documents
+    )
 
     client = _client(tmp_path)
 
@@ -523,7 +525,7 @@ def test_pick_directory_returns_the_chosen_folder(
         seen["initial"] = initial
         return chosen
 
-    monkeypatch.setattr("hastings.workspace.api.pick_directory", fake_pick)
+    monkeypatch.setattr("hastings.workspace.api.workspaces.pick_directory", fake_pick)
     client = _client(tmp_path)
 
     response = client.post("/api/file-workspaces/pick-directory", json={"initial": str(tmp_path)})
@@ -536,7 +538,9 @@ def test_pick_directory_returns_the_chosen_folder(
 def test_pick_directory_cancel_returns_null(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("hastings.workspace.api.pick_directory", lambda *, initial=None: None)
+    monkeypatch.setattr(
+        "hastings.workspace.api.workspaces.pick_directory", lambda *, initial=None: None
+    )
     client = _client(tmp_path)
 
     response = client.post("/api/file-workspaces/pick-directory", json={})
@@ -555,7 +559,7 @@ def test_pick_directory_busy_is_conflict(tmp_path: Path, monkeypatch: pytest.Mon
             fix="先在系统窗口里选好或取消",
         )
 
-    monkeypatch.setattr("hastings.workspace.api.pick_directory", busy)
+    monkeypatch.setattr("hastings.workspace.api.workspaces.pick_directory", busy)
     client = _client(tmp_path)
 
     response = client.post("/api/file-workspaces/pick-directory", json={})
@@ -623,7 +627,6 @@ def test_conversation_ui_keeps_draft_references(tmp_path: Path) -> None:
             "selected_path": "正文/0001 雨夜.md",
             "reference_paths": ["正文/0001 雨夜.md"],
             "text_references": [],
-            "clue_references": [],
         }
     }
 
@@ -652,37 +655,6 @@ def test_draft_context_rejects_unmanaged_reference(tmp_path: Path) -> None:
 
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "CONVERSATION_UI_TARGET_INVALID"
-
-
-def test_state_endpoint_switches_domains(tmp_path: Path) -> None:
-    """同一个入口按 domain 返回不同状态域，各有自己的形状。"""
-    client = _client(tmp_path)
-    root = tmp_path / "雪山旅馆"
-    workspace_id = _created(client, root)
-    (root / "正文/0001 雨夜.md").write_text("第一章 雨夜\n\n雪。\n", encoding="utf-8")
-    timeline = client.get(f"/api/file-workspaces/{workspace_id}/state?domain=timeline").json()
-    glossary = client.get(f"/api/file-workspaces/{workspace_id}/state?domain=glossary").json()
-
-    assert timeline["domain"] == "timeline"
-    assert timeline["entries"] == []
-    assert timeline["missing"] == [1]
-
-    assert glossary["domain"] == "glossary"
-    assert glossary["terms"] == []
-
-
-def test_state_endpoint_lists_clue_ledger(tmp_path: Path) -> None:
-    """线索按状态分列，超期项单独给一份内容清单；没有记录时为空。"""
-    client = _client(tmp_path)
-    root = tmp_path / "雪山旅馆"
-    workspace_id = _created(client, root)
-    (root / "正文/0001 雨夜.md").write_text("第一章 雨夜\n\n雪。\n", encoding="utf-8")
-
-    empty = client.get(f"/api/file-workspaces/{workspace_id}/state?domain=clues").json()
-
-    assert empty["domain"] == "clues"
-    assert empty["entries"] == []
-    assert empty["overdue"] == []
 
 
 def test_text_selection_drafts_survive_reload_without_creating_conversation(tmp_path: Path) -> None:

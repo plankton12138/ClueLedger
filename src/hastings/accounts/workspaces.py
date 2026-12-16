@@ -15,16 +15,16 @@ from pathlib import Path
 
 from hastings.accounts.db import AccountDatabase
 from hastings.identity import current_user_id
-from hastings.workspace.deletion import delete_workspace_files
-from hastings.workspace.errors import WorkspaceError
-from hastings.workspace.files import Workspace
-from hastings.workspace.git import GitRepo
-from hastings.workspace.state import (
+from hastings.workspace.chat.state import (
     RecentWorkspaces,
     WorkspaceBinding,
     clean_workspace_name,
     workspace_state_root,
 )
+from hastings.workspace.core.deletion import delete_workspace_files
+from hastings.workspace.core.errors import WorkspaceError
+from hastings.workspace.files.git import GitRepo
+from hastings.workspace.files.workspace import Workspace
 
 __all__ = ["UserWorkspaces"]
 

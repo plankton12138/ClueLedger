@@ -17,7 +17,7 @@ from hastings.server.model_limits import (
     resolve_model_limits,
 )
 from hastings.server.provider_config import ProviderProfile
-from hastings.workspace.context_usage import (
+from hastings.workspace.context.usage import (
     MESSAGE_OVERHEAD_TOKENS,
     TOOL_OVERHEAD_TOKENS,
     budget_state,

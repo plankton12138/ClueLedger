@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from hastings.workspace import locations
-from hastings.workspace.locations import default_workspace_root, documents_dir
+from hastings.workspace.core import locations
+from hastings.workspace.core.locations import default_workspace_root, documents_dir
 
 
 def test_default_root_prefers_documents_dir(

@@ -15,10 +15,10 @@ from unittest.mock import patch
 
 import pytest
 
-from hastings.workspace.errors import WorkspaceError
-from hastings.workspace.files import Workspace, is_managed_path
-from hastings.workspace.git import GitRepo
-from hastings.workspace.ideas import IDEAS_DIR, IdeaStore, IdeaUseDraft
+from hastings.workspace.core.errors import WorkspaceError
+from hastings.workspace.files.git import GitRepo
+from hastings.workspace.files.workspace import Workspace, is_managed_path
+from hastings.workspace.ideas.store import IDEAS_DIR, IdeaStore, IdeaUseDraft
 
 
 def _workspace(tmp_path: Path) -> Workspace:
@@ -70,7 +70,7 @@ def test_create_is_idempotent_and_refuses_key_reuse(tmp_path: Path) -> None:
 def test_quick_captures_in_one_second_keep_creation_order(tmp_path: Path) -> None:
     _, store = _store(tmp_path)
     moments = [datetime(2026, 10, 25, 10, 0, 0, n, tzinfo=UTC) for n in (100, 200, 300)]
-    with patch("hastings.workspace.ideas.datetime") as clock:
+    with patch("hastings.workspace.ideas.store.datetime") as clock:
         clock.now.side_effect = moments
         for number in range(3):
             store.create(body=f"连续灵感{number}", request_key=f"quick-capture-{number}")
@@ -550,7 +550,7 @@ def test_update_with_identical_body_does_not_append_a_revision(tmp_path: Path) -
 def test_list_order_separates_created_from_updated(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import hastings.workspace.ideas as ideas_module
+    import hastings.workspace.ideas.store as ideas_module
 
     stamp = {"value": 0}
 

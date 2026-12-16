@@ -16,14 +16,14 @@ from fastapi.testclient import TestClient
 from hastings.server.file_app import create_workspace_app
 from hastings.server.model_limits import DEFAULT_PROJECT_INPUT_TOKENS
 from hastings.server.provider_runtime import ModelSnapshot
-from hastings.workspace.activity import ActivityStore, classify
-from hastings.workspace.agent import RunContext, build_tools
-from hastings.workspace.errors import WorkspaceError
-from hastings.workspace.files import Workspace
-from hastings.workspace.git import GitRepo
-from hastings.workspace.model_activity import RecordedProvider
-from hastings.workspace.service import TurnService, WriteSession
-from hastings.workspace.state import ConversationStore, RecentWorkspaces, workspace_state_root
+from hastings.workspace.chat.agent import RunContext, build_tools
+from hastings.workspace.chat.service import TurnService, WriteSession
+from hastings.workspace.chat.state import ConversationStore, RecentWorkspaces, workspace_state_root
+from hastings.workspace.core.errors import WorkspaceError
+from hastings.workspace.files.git import GitRepo
+from hastings.workspace.files.workspace import Workspace
+from hastings.workspace.ops.activity import ActivityStore, classify
+from hastings.workspace.ops.model_activity import RecordedProvider
 from tau_agent.messages import AssistantMessage, TextContent, ToolCall, UserMessage
 from tau_agent.provider_events import (
     AssistantDoneEvent,

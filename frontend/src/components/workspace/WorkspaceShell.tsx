@@ -20,7 +20,6 @@ import AppHeader from "./AppHeader";
 import WritingLayout from "./WritingLayout";
 import useUnsavedChanges from "./useUnsavedChanges";
 import { useSessionStore } from "../../state/session";
-import { sourceTaskChapter, useSourceLocationStore } from "../../state/sourceLocation";
 
 export default function WorkspaceShell() {
   useUnsavedChanges();
@@ -85,19 +84,6 @@ export default function WorkspaceShell() {
   // 旧灵感路由只是打开同一个面板：`?entry=` 定位到具体记录，页面本身仍是写作页。
   const surfaceOpen = useIdeasSurfaceStore(state => state.open);
   const showIdeas = useIdeasSurfaceStore(state => state.show);
-  useEffect(() => {
-    if (!ready || !currentId || page?.kind !== "writing" || page.workspaceId !== currentId) return;
-    if (!page.sourceId) {
-      useSourceLocationStore.getState().clear();
-      return;
-    }
-    const taskChapter = page.taskChapter ?? sourceTaskChapter(currentId) ?? useWorkspaceStore.getState().file?.chapter_number ?? 0;
-    void useSourceLocationStore.getState().load(currentId, page.sourceId, page.asOfChapter ?? null, taskChapter);
-  }, [ready, currentId, page]);
-  useEffect(() => {
-    const source = useSourceLocationStore.getState();
-    if (source.workspaceId && source.workspaceId !== currentId) source.clear();
-  }, [currentId]);
   useEffect(() => {
     if (page?.kind !== "ideas" || !ready) return;
     showIdeas({ expanded: true, entryId: page.ideaId ?? null });

@@ -19,7 +19,7 @@ from hastings.server.provider_config import (
     ProviderBook,
     ServerConfig,
 )
-from hastings.workspace.errors import WorkspaceError
+from hastings.workspace.core.errors import WorkspaceError
 from tau_ai.openai_compatible import OpenAICompatibleProvider
 
 USER = "usr_platform000000000000000000000"

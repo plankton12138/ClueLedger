@@ -13,15 +13,15 @@ from pathlib import Path
 
 import pytest
 
-from hastings.workspace import agent as agent_module
-from hastings.workspace.agent import (
+from hastings.workspace.chat import agent as agent_module
+from hastings.workspace.chat.agent import (
     RunContext,
     build_harness,
     prepare_request_inputs,
 )
-from hastings.workspace.files import Workspace
-from hastings.workspace.git import GitRepo
-from hastings.workspace.service import WriteSession
+from hastings.workspace.chat.service import WriteSession
+from hastings.workspace.files.git import GitRepo
+from hastings.workspace.files.workspace import Workspace
 
 
 def _run(tmp_path: Path) -> tuple[Workspace, RunContext]:

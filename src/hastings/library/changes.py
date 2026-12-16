@@ -1,4 +1,4 @@
-"""作品内模块变更集：一次准备、成组保存、一次提交装配（0.8）。
+"""作品内模块变更集：一次准备、成组保存、一次提交装配。
 
 模型在一次创作任务里可能同时新建几份资料、修改已有模块。逐个调用现有装卸工具会让
 每一份都提前结束本轮，也无法保证作者看到的是同一组关系一致的当前资料。这里把内容与
@@ -30,10 +30,10 @@ from hastings.library.ids import new_id, source_path
 from hastings.library.modules import ModuleLibrary, RevisionInfo
 from hastings.library.presets import spec
 from hastings.library.records import EntryDraft, parse_entry, validate_entries
-from hastings.workspace.errors import WorkspaceError
-from hastings.workspace.files import Workspace
-from hastings.workspace.materials import MaterialLedger
-from hastings.workspace.module_assembly import Assembly, Binding, ModuleRef
+from hastings.workspace.context.materials import MaterialLedger
+from hastings.workspace.core.errors import WorkspaceError
+from hastings.workspace.files.workspace import Workspace
+from hastings.workspace.modules.assembly import Assembly, Binding, ModuleRef
 
 __all__ = [
     "CHANGE_SET_SCHEMA",

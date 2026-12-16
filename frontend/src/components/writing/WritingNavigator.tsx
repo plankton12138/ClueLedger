@@ -1,9 +1,11 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ListTree, Pencil } from "lucide-react";
 import type { WritingBookView } from "../../api/writing";
 import { STRUCTURE_PATH } from "../../api/structure";
 import { useWorkspaceStore } from "../../state/workspace";
+import { useWorkspaceModulesStore } from "../../state/workspaceModules";
 import { useWritingStore } from "../../state/writing";
+import WorkspaceModules from "../workspace/WorkspaceModules";
 import { AppDialog } from "../ui/AppDialog";
 import { Button } from "../ui/Button";
 import { Field } from "../ui/Field";
@@ -13,59 +15,54 @@ export default function WritingNavigator({
   selectedChapterId,
   selectedProsePath,
   loading,
+  activeAsset,
+  onStyle,
+  onMemory,
   onStructure,
   onChapter,
-  onProse,
+  onAskModules,
   onAskStructure,
+  onChooseModule,
   planRevision,
 }: {
   book: WritingBookView | null;
   selectedChapterId: string | null;
   selectedProsePath: string | null;
   loading: boolean;
+  activeAsset?: "style" | "memory" | null;
+  onStyle?: () => void;
+  onMemory?: () => void;
   onStructure: () => void;
   onChapter: (chapterId: string) => void;
-  onProse: (path: string) => void;
+  onProse?: (path: string) => void;
+  /** 把“让模型补充资料”的请求填进对话草稿，不直接发送。 */
+  onAskModules: () => void;
   /** 结构尚未建立时，把作者带到对话建立第一版结构。 */
   onAskStructure: () => void;
+  /** 选中某个作品模块时的回调（例如切回写作阅读视图）。 */
+  onChooseModule?: () => void | Promise<boolean>;
   /** 当前作品修订；修改章节名时作为并发前提。 */
   planRevision: string | null;
 }) {
   type Chapter = WritingBookView["chapters"][number];
-  type Prose = WritingBookView["unplanned_prose"][number];
-  type RenameTarget =
-    | { kind: "chapter"; id: string; label: string; prosePath: string | null }
-    | { kind: "prose"; path: string; label: string; digest: string };
+  type RenameTarget = { id: string; label: string; prosePath: string | null };
   const currentId = useWorkspaceStore(state => state.currentId);
+  const moduleOpen = useWorkspaceModulesStore(state => state.selected?.workspaceId === currentId);
+  const extras = useRef<HTMLDetailsElement>(null);
   const renameInput = useRef<HTMLInputElement>(null);
   const [renaming, setRenaming] = useState<RenameTarget | null>(null);
   const [renameTitle, setRenameTitle] = useState("");
   const [renameError, setRenameError] = useState<string | null>(null);
   const [renamingBusy, setRenamingBusy] = useState(false);
-  const structureActive = selectedProsePath === STRUCTURE_PATH;
+  // 正在读哪份模块内容，左栏就展开到哪一条，不把当前阅读位置藏起来。
+  useEffect(() => { if (moduleOpen && extras.current) extras.current.open = true; }, [moduleOpen, currentId]);
+  const structureActive = !activeAsset && selectedProsePath === STRUCTURE_PATH;
   const structureExists = Boolean(book?.structure_exists);
   const structureLoading = loading && !book;
-  const chapters = book?.chapters ?? [];
-  const unplanned = book?.unplanned_prose ?? [];
-  // 章节与正文文件共用一格目录：作者看到的是"有几章"，而不是内部是否登记过计划。
-  const chapterRows = [
-    ...chapters.map(chapter => ({
-      kind: "chapter" as const,
-      key: `chapter:${chapter.id}`,
-      order: chapter.order,
-      chapter,
-    })),
-    ...unplanned.map((entry, index) => ({
-      kind: "prose" as const,
-      key: `prose:${entry.path}`,
-      order: Math.max(0, (entry.chapter_number ?? chapters.length + index + 1) - 1),
-      entry,
-    })),
-  ].sort((left, right) => left.order - right.order);
+  const chapters = [...(book?.chapters ?? [])].sort((left, right) => left.order - right.order);
 
   function beginRename(chapter: Chapter) {
     setRenaming({
-      kind: "chapter",
       id: chapter.id,
       label: `第${chapter.order + 1}章`,
       prosePath: chapter.prose_path,
@@ -73,28 +70,19 @@ export default function WritingNavigator({
     setRenameTitle(chapter.title ?? "");
     setRenameError(null);
   }
-  function beginRenameProse(entry: Prose) {
-    const initial = entry.name;
-    setRenaming({ kind: "prose", path: entry.path, label: entry.title, digest: entry.digest });
-    setRenameTitle(initial);
-    setRenameError(null);
-  }
   async function submitRename() {
-    if (!currentId || !renaming || renamingBusy) return;
-    if (renaming.kind === "chapter" && !planRevision) return;
+    if (!currentId || !renaming || renamingBusy || !planRevision) return;
     setRenamingBusy(true);
     setRenameError(null);
     const writing = useWritingStore.getState();
-    const message = renaming.kind === "chapter"
-      ? await writing.renameChapter(currentId, renaming.id, renameTitle, planRevision!)
-      : await writing.renameProse(currentId, renaming.path, renameTitle, renaming.digest);
+    const message = await writing.renameChapter(currentId, renaming.id, renameTitle, planRevision);
     setRenamingBusy(false);
     if (message) {
       setRenameError(message);
       return;
     }
     // 正文首行可能随标题一起更新；正在读这一章时重新取一次文件。
-    if (renaming.kind === "chapter" && renaming.prosePath && selectedChapterId === renaming.id) {
+    if (renaming.prosePath && selectedChapterId === renaming.id) {
       await useWorkspaceStore.getState().openPath(renaming.prosePath);
     }
     setRenaming(null);
@@ -129,53 +117,50 @@ export default function WritingNavigator({
             在对话里建立结构
           </button>
         )}
+        <div className="mt-2 grid grid-cols-2 gap-1">
+          <button type="button" className={`toc-row justify-center py-1.5 ${activeAsset === "style" ? "on" : ""}`}
+            aria-current={activeAsset === "style" ? "page" : undefined} onClick={onStyle}>写作约定</button>
+          <button type="button" className={`toc-row justify-center py-1.5 ${activeAsset === "memory" ? "on" : ""}`}
+            aria-current={activeAsset === "memory" ? "page" : undefined} onClick={onMemory}>修订记忆</button>
+        </div>
       </section>
       <details className="writing-nav-section" open>
         <summary className="writing-nav-section-title">章节</summary>
         <ul className="toc-group">
-          {chapterRows.map(row => row.kind === "chapter"
-            ? <li className="toc-line" key={row.key}>
+          {chapters.map(chapter => (
+            <li className="toc-line" key={`chapter:${chapter.id}`}>
               <button
-                className={`toc-row px-2 py-1 ${selectedChapterId === row.chapter.id ? "on" : ""}`}
-                aria-current={selectedChapterId === row.chapter.id ? "page" : undefined}
-                onClick={() => onChapter(row.chapter.id)}
+                className={`toc-row px-2 py-1 ${!activeAsset && selectedChapterId === chapter.id ? "on" : ""}`}
+                aria-current={!activeAsset && selectedChapterId === chapter.id ? "page" : undefined}
+                onClick={() => onChapter(chapter.id)}
               >
                 <span className="writing-nav-title">
-                  第{row.chapter.order + 1}章{row.chapter.title ? ` · ${row.chapter.title}` : ""}
+                  第{chapter.order + 1}章{chapter.title ? ` · ${chapter.title}` : ""}
                 </span>
               </button>
               <button
                 type="button"
                 className="toc-add"
-                aria-label={`修改章节名 第${row.chapter.order + 1}章${row.chapter.title ? ` · ${row.chapter.title}` : ""}`}
+                aria-label={`修改章节名 第${chapter.order + 1}章${chapter.title ? ` · ${chapter.title}` : ""}`}
                 title="修改章节名"
-                onClick={() => beginRename(row.chapter)}
+                onClick={() => beginRename(chapter)}
               >
                 <Pencil size={12} strokeWidth={1.8} aria-hidden="true" />
               </button>
             </li>
-            : <li className="toc-line" key={row.key}>
-              <button
-                className={`toc-row px-2 py-1 ${selectedProsePath === row.entry.path ? "on" : ""}`}
-                aria-current={selectedProsePath === row.entry.path ? "page" : undefined}
-                onClick={() => onProse(row.entry.path)}
-              >
-                <span className="writing-nav-title">{row.entry.title}</span>
-              </button>
-              <button
-                type="button"
-                className="toc-add"
-                aria-label={`修改章节名 ${row.entry.title}`}
-                title="修改章节名"
-                onClick={() => beginRenameProse(row.entry)}
-              >
-                <Pencil size={12} strokeWidth={1.8} aria-hidden="true" />
-              </button>
-            </li>)}
-          {chapterRows.length === 0 && <li className="px-2 py-1 text-sm text-mute">
+          ))}
+          {chapters.length === 0 && <li className="px-2 py-1 text-sm text-mute">
             {loading ? "正在读取…" : "还没有章节。"}
           </li>}
         </ul>
+      </details>
+      <details className="writing-nav-extras" ref={extras}>
+        <summary>作品模块</summary>
+        <div className="writing-nav-module-hint">
+          <p>人物小传、故事背景等长期资料，可从模块库装入或让模型创建。</p>
+          <button type="button" onClick={onAskModules}>让模型补充资料</button>
+        </div>
+        {currentId && <WorkspaceModules workspaceId={currentId} onChoose={onChooseModule} />}
       </details>
     </div>
     <AppDialog
@@ -197,13 +182,13 @@ export default function WritingNavigator({
             onKeyDown={event => { if (event.key === "Enter") void submitRename(); }}
           />
         </Field>
-        <p className="ui-field-hint">{renaming?.kind === "prose" ? "文件名保持不变，只更新正文首行标题。" : "留空时显示为「第N章」；正文首行仍是旧标题时会一并更新。"}</p>
+        <p className="ui-field-hint">留空时显示为「第N章」；正文首行一级标题会一并更新。</p>
         {renameError && <p role="alert" className="ui-field-error">{renameError}</p>}
         <Button
           variant="primary"
           busy={renamingBusy}
-          disabled={!renaming || (renaming.kind === "chapter" ? !planRevision : !(renameTitle ?? "").trim())}
-          disabledReason={renaming?.kind === "prose" ? "填写新的章节名" : "先建立作品结构"}
+          disabled={!renaming || !planRevision}
+          disabledReason="先建立章节"
           onClick={() => void submitRename()}
         >保存</Button>
       </div>

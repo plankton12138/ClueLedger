@@ -1,5 +1,5 @@
 /**
- * 会话归并（V05-2B）。
+ * 会话归并。
  *
  * 固定事件序列验证三件事：同一条回复持续更新而不是新增气泡；重复、缺批与最终校正
  * 各按约定处理；实时接收与从头回放得到相同结果。
@@ -20,8 +20,6 @@ import {
   runStatusLabel,
   publicText,
   hasTaskCard,
-  hasSavedStoryChanges,
-  hasLaterStorySubmission,
   taskCardFacts,
   type ChatTurn,
 } from "./chatMessages";
@@ -36,39 +34,6 @@ function next(extra: Record<string, unknown>): WorkspaceEvent {
 function reset(): void {
   seq = 0;
 }
-
-it("结构提交收据表示已保存，正文无改动与助手声称保存不能替代收据", () => {
-  reset();
-  const rows = [turnStarted(), next({
-    type: "run_finished", turn_id: "t1", status: "completed", recording: "no_change", changed_paths: [],
-  })];
-  expect(hasSavedStoryChanges(buildTurns(rows)[0])).toBe(false);
-  rows.splice(1, 0, next({
-    type: "story_changes_committed", turn_id: "t1", change_id: "story-save", variant_id: "main",
-    revision: "r1", base_revision: "empty", operations: 4, changed: ["node:discover", "clue:gloves"],
-    labels: ["发现", "湿手套"],
-  }));
-  expect(hasSavedStoryChanges(buildTurns(rows)[0])).toBe(true);
-});
-
-it("提交前校验保留原失败，后续正式保存完成后才可折叠原因", () => {
-  reset();
-  const turn = buildTurns([
-    turnStarted(),
-    next({ type: "tool_finished", turn_id: "t1", tool_call_id: "bad", tool: "update_story", ok: false, summary: "[STORY_ARGUMENTS_INVALID] 参数语法不完整" }),
-    next({ type: "tool_finished", turn_id: "t1", tool_call_id: "good", tool: "update_story", args: { mode: "commit" }, ok: true }),
-    next({ type: "story_changes_committed", turn_id: "t1", change_id: "save", variant_id: "main", revision: "r1", base_revision: "empty", operations: 4, changed: [], labels: [] }),
-    next({ type: "run_finished", turn_id: "t1", status: "completed", recording: "no_change", changed_paths: [] }),
-  ])[0];
-  expect(hasLaterStorySubmission(turn, 0)).toBe(true);
-  expect(turn.items[0].kind === "tool" && turn.items[0].tool.ok).toBe(false);
-  expect(hasLaterStorySubmission({ ...turn, storyCommits: [] }, 0)).toBe(false);
-  expect(hasLaterStorySubmission({ ...turn, result: { ...turn.result!, status: "partial" } }, 0)).toBe(false);
-  const first = turn.items[0];
-  if (first.kind !== "tool") throw new Error("工具记录缺失");
-  expect(hasLaterStorySubmission({ ...turn, items: [{ ...first, tool: { ...first.tool, summary: "[STORY_AUTHORIZATION_CONFLICT] 未获授权" } }, turn.items[1]] }, 0)).toBe(false);
-  expect(hasLaterStorySubmission({ ...turn, items: [turn.items[1], turn.items[0]] }, 1)).toBe(false);
-});
 
 it("插话作为作者消息回到原轮次，重复事件不重复显示", () => {
   reset();
@@ -1026,8 +991,8 @@ describe("本轮灵感引用（I3）", () => {
   });
 });
 
-describe("构思任务结果（1.0.1 路由修复）", () => {
-  it("任务卡显示本轮目标与结构提交的具体对象", () => {
+describe("任务卡结果展示", () => {
+  it("任务卡显示本轮目标与结束状态", () => {
     reset();
     let turns = buildTurns([turnStarted("t1", "构建线索和调查推进")]);
     turns = appendEvent(
@@ -1040,19 +1005,6 @@ describe("构思任务结果（1.0.1 路由修复）", () => {
         module: false,
       }),
     );
-    const commit = next({
-      type: "story_changes_committed",
-      turn_id: "t1",
-      variant_id: "main",
-      base_revision: "empty",
-      revision: "rev_1",
-      change_id: "change_1",
-      operations: 2,
-      changed: ["clue:board", "node:observe"],
-      labels: ["线索「没有响的木板」", "节点「发现异样」"],
-    });
-    turns = appendEvent(turns, commit);
-    turns = appendEvent(turns, commit);
     turns = appendEvent(
       turns,
       next({
@@ -1067,44 +1019,6 @@ describe("构思任务结果（1.0.1 路由修复）", () => {
 
     const facts = taskCardFacts(turns[0]!);
     expect(facts.intentKind).toBe("structure");
-    expect(facts.storyCommits).toHaveLength(1);
-    expect(facts.storyCommits[0]?.labels).toEqual([
-      "线索「没有响的木板」",
-      "节点「发现异样」",
-    ]);
     expect(hasTaskCard(facts)).toBe(true);
-  });
-
-  it("无需改动保留对象与理由，失败说明留在任务卡", () => {
-    reset();
-    let turns = buildTurns([turnStarted("t1", "把「抵达」补一个细节")]);
-    turns = appendEvent(
-      turns,
-      next({
-        type: "story_change_noop",
-        turn_id: "t1",
-        variant_id: "main",
-        revision: "rev_1",
-        objects: [{ kind: "node", id: "n1", label: "节点「抵达」" }],
-        reason: "现有安排已经包含该细节。",
-      }),
-    );
-    turns = appendEvent(
-      turns,
-      next({
-        type: "run_finished",
-        turn_id: "t1",
-        status: "partial",
-        recording: "no_change",
-        changed_paths: [],
-        commit: null,
-        note: "构思结构没有提交。已提交的内容保留。",
-      }),
-    );
-
-    const facts = taskCardFacts(turns[0]!);
-    expect(facts.storyCommits[0]?.noChange).toBe(true);
-    expect(facts.storyCommits[0]?.labels).toEqual(["节点「抵达」"]);
-    expect(facts.note).toContain("构思结构没有提交");
   });
 });

@@ -13,7 +13,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from hastings.server.file_app import create_workspace_app
-from hastings.workspace.state import ConversationStore, RecentWorkspaces, workspace_state_root
+from hastings.workspace.chat.state import ConversationStore, RecentWorkspaces, workspace_state_root
 
 
 def _unconfigured_model() -> tuple[object, str]:

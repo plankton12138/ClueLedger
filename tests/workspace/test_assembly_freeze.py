@@ -18,9 +18,9 @@ from hastings.library import EntryDraft, ModuleLibrary
 from hastings.library.bindings import AssemblyService
 from hastings.server.file_app import create_workspace_app
 from hastings.server.provider_runtime import ModelSnapshot
-from hastings.workspace.files import Workspace
-from hastings.workspace.module_assembly import AssemblyStore
-from hastings.workspace.state import RecentWorkspaces
+from hastings.workspace.chat.state import RecentWorkspaces
+from hastings.workspace.files.workspace import Workspace
+from hastings.workspace.modules.assembly import AssemblyStore
 from tau_agent.messages import AssistantMessage
 from tau_agent.provider_events import AssistantStartEvent
 

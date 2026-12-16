@@ -6,10 +6,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from hastings.server.file_app import create_workspace_app
-from hastings.workspace.errors import WorkspaceError
-from hastings.workspace.files import Workspace
-from hastings.workspace.service import TurnService
-from hastings.workspace.state import ConversationStore, RecentWorkspaces, workspace_state_root
+from hastings.workspace.chat.service import TurnService
+from hastings.workspace.chat.state import ConversationStore, RecentWorkspaces, workspace_state_root
+from hastings.workspace.core.errors import WorkspaceError
+from hastings.workspace.files.workspace import Workspace
 
 
 def no_model() -> None:

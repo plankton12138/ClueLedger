@@ -13,7 +13,7 @@ from hastings.accounts.config import AccountsConfig
 from hastings.accounts.email import read_outbox
 from hastings.accounts.runtime import AuthRuntime, build_auth_runtime
 from hastings.server.file_app import create_workspace_app
-from hastings.workspace.state import RecentWorkspaces
+from hastings.workspace.chat.state import RecentWorkspaces
 
 _EMAIL = "Author@Example.com"
 _PASSWORD = "correct horse battery"

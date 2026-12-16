@@ -15,11 +15,11 @@ from typing import Any
 import pytest
 
 from hastings.server.provider_runtime import ModelSnapshot
-from hastings.workspace.errors import WorkspaceError
-from hastings.workspace.files import Workspace
-from hastings.workspace.operations import OperationStore
-from hastings.workspace.service import TurnService, WriteSession
-from hastings.workspace.state import ConversationStore
+from hastings.workspace.chat.service import TurnService, WriteSession
+from hastings.workspace.chat.state import ConversationStore
+from hastings.workspace.core.errors import WorkspaceError
+from hastings.workspace.files.workspace import Workspace
+from hastings.workspace.ops.operations import OperationStore
 from tau_agent.messages import AssistantMessage, TextContent, UserMessage
 from tau_agent.provider_events import (
     AssistantDoneEvent,
@@ -522,7 +522,7 @@ def test_restarted_service_continues_only_after_explicit_request(tmp_path: Path)
 
 
 def test_restart_refuses_changed_reference_without_starting_model(tmp_path: Path) -> None:
-    from hastings.workspace.materials import ContextRequest
+    from hastings.workspace.context.materials import ContextRequest
 
     provider = ScriptedProvider(
         [[TextDeltaEvent(content_index=0, delta="一半", partial=_partial("一半"))]], hang_at=0
@@ -553,63 +553,8 @@ def test_restart_refuses_changed_reference_without_starting_model(tmp_path: Path
     asyncio.run(scenario())
 
 
-def test_restart_rejects_changed_story_revision(tmp_path: Path) -> None:
-    from hastings.workspace.materials import ContextRequest
-    from hastings.workspace.story_context import StoryRequest
-    from hastings.workspace.story_models import AddNode, StoryChangeSet, StoryNode
-    from hastings.workspace.story_store import StoryStore
-
-    provider = ScriptedProvider(
-        [[TextDeltaEvent(content_index=0, delta="一半", partial=_partial("一半"))]], hang_at=0
-    )
-    workspace, store, service = service_for(tmp_path, provider)
-    stories = StoryStore(store.root, workspace)
-    receipt = stories.commit_change(
-        variant_id="main",
-        request_key="seed",
-        change=StoryChangeSet(
-            id="seed",
-            base_revision="empty",
-            operations=[AddNode(node=StoryNode(id="n1", title="开篇", action="进门"))],
-        ),
-    )
-
-    async def scenario() -> None:
-        info = await service.accept(
-            "讨论开篇",
-            "restart-story",
-            context=ContextRequest(
-                story=StoryRequest(variant_id="main", purpose="discuss", node_ids=("n1",))
-            ),
-        )
-        await wait_until(lambda: service.operation(info.operation_id).status == "running")
-        await service.pause_operation(info.operation_id, "pause")
-        await service.wait(info.turn_id)
-        stories.commit_change(
-            variant_id="main",
-            request_key="new",
-            change=StoryChangeSet(
-                id="new",
-                base_revision=receipt.revision,
-                operations=[AddNode(node=StoryNode(id="n2", title="新节点", action="下雨"))],
-            ),
-        )
-        restarted = TurnService(workspace, store, lambda: snapshot(provider))
-        restarted.mark_interrupted()
-        operation = restarted.operation(info.operation_id)
-        calls = provider.calls
-        with pytest.raises(WorkspaceError):
-            await restarted.continue_operation(
-                info.operation_id, "continue", expected_generation=operation.generation
-            )
-        assert provider.calls == calls
-        assert restarted.operation(info.operation_id).generation == operation.generation
-
-    asyncio.run(scenario())
-
-
 def test_restart_refuses_changed_selected_text(tmp_path: Path) -> None:
-    from hastings.workspace.materials import ContextRequest
+    from hastings.workspace.context.materials import ContextRequest
 
     provider = ScriptedProvider(
         [[TextDeltaEvent(content_index=0, delta="一半", partial=_partial("一半"))]], hang_at=0

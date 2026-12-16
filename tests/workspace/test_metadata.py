@@ -13,12 +13,12 @@ from pathlib import Path
 
 import pytest
 
-from hastings.workspace.files import Workspace
-from hastings.workspace.metadata import (
+from hastings.workspace.files.metadata import (
     chinese_number,
     parse_chapter,
     parse_chapters,
 )
+from hastings.workspace.files.workspace import Workspace
 
 # -- 中文编号 ---------------------------------------------------------------
 

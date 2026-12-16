@@ -5,7 +5,6 @@ from __future__ import annotations
 __all__ = [
     "PROBE_PROMPT",
     "PROBE_SYSTEM",
-    "SUMMARY_CLUE_REFERENCES_HEAD",
     "SUMMARY_PREFIX",
     "SUMMARY_SYSTEM",
     "continuation_prompt",
@@ -35,11 +34,6 @@ SUMMARY_SYSTEM = """你在为一段写作对话整理可续写的摘要。
 - 不要复述改了哪些文件、保存是否成功，那些由应用自己的记录说明。"""
 
 SUMMARY_PREFIX = "（应用整理的较早对话摘要，供继续任务使用，不是作者的新要求）\n\n"
-
-#: 摘要里单独列出被引用过的线索身份；它由应用记录，不依赖摘要模型是否提到。
-SUMMARY_CLUE_REFERENCES_HEAD = (
-    "- 曾被引用的线索（身份与版本，不是原文依据；需要时重新读取当前正文核对）："
-)
 
 PROBE_PROMPT = "请只回答两个字：你好。"
 

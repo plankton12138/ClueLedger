@@ -22,11 +22,11 @@ from fastapi.testclient import TestClient
 
 from hastings.server.file_app import create_workspace_app
 from hastings.server.provider_runtime import ModelSnapshot
-from hastings.workspace.conversation_context import replay_public_messages
-from hastings.workspace.errors import WorkspaceError
-from hastings.workspace.git import GitRepo
-from hastings.workspace.service import ProviderFactory, TurnService
-from hastings.workspace.state import ConversationStore, RecentWorkspaces, workspace_state_root
+from hastings.workspace.chat.service import ProviderFactory, TurnService
+from hastings.workspace.chat.state import ConversationStore, RecentWorkspaces, workspace_state_root
+from hastings.workspace.context.conversation_context import replay_public_messages
+from hastings.workspace.core.errors import WorkspaceError
+from hastings.workspace.files.git import GitRepo
 from tau_agent.messages import AssistantMessage, TextContent, ToolCall, UserMessage
 from tau_agent.provider_events import AssistantDoneEvent, AssistantErrorEvent, AssistantStartEvent
 
@@ -272,11 +272,28 @@ def test_injection_event_matches_the_system_prompt(
     provider = ScriptedProvider([_text_turn("第三人称更合适。")])
     client = client_factory(lambda: _snapshot(provider))
     workspace_id = _workspace(client, tmp_path)
+    from hastings.workspace.revisions.store import RevisionStore, record_prose_revision
+
+    revisions = RevisionStore(workspace_state_root(tmp_path / "state", workspace_id))
+    record = record_prose_revision(
+        revisions,
+        chapter_id="ch_test",
+        path="正文/0001 初雪.md",
+        before_text="我推门。",
+        after_text="他推门。",
+        before_digest="a",
+        after_digest="b",
+        author_note="用第三人称限知视角",
+    )
+    assert record
     conversation_id = _accept(client, workspace_id, "这个故事用什么视角好？")["conversation_id"]
 
     events = _wait_until(client, workspace_id, conversation_id, _finished)
     injected = next(event for event in events if event["type"] == "state_injected")
     assert injected["profile"] == "writer"
+    assert injected["revision_memory"]["included"] == [record.id]
+    assert "revision_memory" in {part["key"] for part in injected["parts"]}
+    assert "用第三人称限知视角" in provider.requests[0]["system"]
     assert [part["key"] for part in injected["parts"]][:2] == ["instructions", "catalog"]
     assert all(part["chars"] > 0 for part in injected["parts"])
     assert injected["skipped"] == []
@@ -938,7 +955,7 @@ def test_conversation_ui_keeps_drafts_and_recent(
 
 
 def _create_workspace(tmp_path: Path) -> Any:
-    from hastings.workspace.files import Workspace
+    from hastings.workspace.files.workspace import Workspace
 
     return Workspace.create(tmp_path / "雪山旅馆")
 
@@ -1084,6 +1101,9 @@ def test_review_turn_publishes_report(
     assert response.status_code == 202, response.text
     events = _wait_until(client, workspace_id, response.json()["conversation_id"], _finished)
 
+    injected = next(event for event in events if event["type"] == "state_injected")
+    assert "revision_memory" not in injected
+    assert "revision_memory" not in {part["key"] for part in injected["parts"]}
     assert any(event["type"] == "review_requested" for event in events)
     finished = next(event for event in events if event["type"] == "review_finished")
     assert finished["status"] == "findings"

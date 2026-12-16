@@ -11,9 +11,9 @@ from fastapi.testclient import TestClient
 
 from hastings.library import ModuleLibrary
 from hastings.server.file_app import create_workspace_app
-from hastings.workspace.deletion import delete_workspace_files
-from hastings.workspace.errors import WorkspaceError
-from hastings.workspace.state import ConversationStore, RecentWorkspaces, workspace_state_root
+from hastings.workspace.chat.state import ConversationStore, RecentWorkspaces, workspace_state_root
+from hastings.workspace.core.deletion import delete_workspace_files
+from hastings.workspace.core.errors import WorkspaceError
 
 
 def _unconfigured_model() -> object:
@@ -119,7 +119,7 @@ def test_delete_failure_keeps_registration_and_allows_retry(
         def fail(*args, **kwargs):
             raise PermissionError("文件被占用")
 
-        patch.setattr("hastings.workspace.deletion.shutil.rmtree", fail)
+        patch.setattr("hastings.workspace.core.deletion.shutil.rmtree", fail)
         response = _delete(client, workspace_id, root)
     assert response.status_code == 500
     assert response.json()["error"]["code"] == "WORKSPACE_DELETE_FAILED"
@@ -169,7 +169,7 @@ def test_retry_after_state_cleanup_failure(tmp_path: Path, monkeypatch: pytest.M
                 raise PermissionError("应用记录被占用")
             return remove(path, **kwargs)
 
-        patch.setattr("hastings.workspace.deletion.shutil.rmtree", fail_state)
+        patch.setattr("hastings.workspace.core.deletion.shutil.rmtree", fail_state)
         response = _delete(client, workspace_id, root)
     assert response.status_code == 500
     assert not root.exists()

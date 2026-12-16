@@ -1,4 +1,4 @@
-"""``python -m hastings.server`` Web 服务入口（0.4 默认启动）。
+"""``python -m hastings.server`` Web 服务入口。
 
 默认启动文件工作区应用：作品是本地 Markdown 目录，接口前缀 ``/api/file-workspaces``。
 ``--workspace <目录>`` 在启动时预先打开一个作品；不带该参数时服务照常启动，由界面或
@@ -53,7 +53,7 @@ from hastings.server.provider_config import (
 )
 from hastings.server.proxy_env import apply_system_proxy_env, normalize_no_proxy_env
 from hastings.server.user_services import UserResourcesRegistry, build_user_resources
-from hastings.workspace.state import RecentWorkspaces
+from hastings.workspace.chat.state import RecentWorkspaces
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8000

@@ -1,5 +1,5 @@
 /**
- * 对话栏（0.4 V04-4 / V04-10 / V05-2）。
+ * 对话栏。
  *
  * 这里只负责装配：会话选择、模型、草稿、发送与停止，以及把每轮交给 `ChatTurnView`。
  * 消息怎么归并、过程怎么折叠、回复怎么复制与展开，都在 `components/chat/` 与
@@ -36,11 +36,11 @@ import TextReferenceChip from "../chat/TextReferenceChip";
 import ExpandedReplyDialog from "../chat/ExpandedReplyDialog";
 import { useChatScroll } from "../chat/useChatScroll";
 import ConversationUsageBar from "./ConversationUsageBar";
-import { sourceTaskChapter } from "../../state/sourceLocation";
 import { useWorkspacePage } from "../../state/navigation";
 import { useRevisionPanelStore } from "../../state/revisions";
 import RevisionReceipt from "../chat/RevisionReceipt";
-import RevisionDrawer from "../writing/RevisionDrawer";
+import { readRevisionMemoryPreview } from "../../api/revisions";
+import { useWritingStore } from "../../state/writing";
 import { Button } from "../ui/Button";
 
 function conversationLabel(item: Conversation, running: boolean): string {
@@ -59,9 +59,41 @@ interface CaptureTarget {
   y: number;
 }
 
-export default function ConversationPanel({ onBackToDetail, onRevise }: {
+function MemorySummary({ workspaceId, conversationId, running }: {
+  workspaceId: string;
+  conversationId: string | null;
+  running: boolean;
+}) {
+  const [summary, setSummary] = useState("修订记忆");
+  const openRevisionPanel = useRevisionPanelStore(state => state.open);
+  useEffect(() => {
+    let token = 0;
+    async function refresh() {
+      const request = ++token;
+      try {
+        const preview = await readRevisionMemoryPreview(workspaceId);
+        if (request !== token) return;
+        setSummary(`下次写作参考 ${preview.included_items.length} 条（修订记忆）· ${preview.used_chars}/${preview.budget_chars} 字`);
+      } catch {
+        if (request === token) setSummary("修订记忆暂时无法读取");
+      }
+    }
+    void refresh();
+    window.addEventListener("hastings:revision-changed", refresh);
+    return () => {
+      token++;
+      window.removeEventListener("hastings:revision-changed", refresh);
+    };
+  }, [workspaceId, running]);
+  return <button type="button"
+    className="block rounded-full border border-[#e2dbc6] bg-[#fbf8ef] px-2.5 py-1 text-left text-[11px] text-[#8a8267] hover:bg-[#f1ead7]"
+    onClick={() => openRevisionPanel({ workspaceId, chapterId: null, revisionId: null, tab: "revisions", conversationId })}>
+    {summary} · 查看 →
+  </button>;
+}
+
+export default function ConversationPanel({ onBackToDetail }: {
   onBackToDetail?: () => void;
-  onRevise?: () => void;
 }) {
   const page = useWorkspacePage();
   const currentWorkspaceId = useWorkspaceStore(state => state.currentId);
@@ -70,12 +102,6 @@ export default function ConversationPanel({ onBackToDetail, onRevise }: {
     : null;
   const items = useConversationsStore((state) => state.items);
   const selectedId = useConversationsStore((state) => state.selectedId);
-  const revisionTarget = useRevisionPanelStore(state => state.target);
-  const openRevisionPanel = useRevisionPanelStore(state => state.open);
-  const closeRevisionPanel = useRevisionPanelStore(state => state.close);
-  const revisionPanel = revisionTarget?.workspaceId === currentWorkspaceId
-    && revisionTarget?.conversationId === selectedId ? revisionTarget : null;
-  const [writingView, setWritingView] = useState<"chat" | "revisions" | "style">("chat");
   const entry = useConversationsStore(selectedEntry);
   const runningIds = useConversationsStore(useShallow((state) =>
     Object.keys(state.entries).filter((id) => state.entries[id]?.running),
@@ -102,7 +128,6 @@ export default function ConversationPanel({ onBackToDetail, onRevise }: {
   );
   const catalog = useWorkspaceStore((state) => state.catalog);
   const openPath = useWorkspaceStore((state) => state.selectedPath);
-  const openFile = useWorkspaceStore((state) => state.file);
   const rename = useConversationsStore((state) => state.rename);
   const dismissError = useConversationsStore((state) => state.dismissError);
   const revert = useWorkspaceStore((state) => state.revert);
@@ -121,40 +146,23 @@ export default function ConversationPanel({ onBackToDetail, onRevise }: {
   const [captureError, setCaptureError] = useState<string | null>(null);
   const [captured, setCaptured] = useState<{ ideaId: string; preview: string } | null>(null);
   const captureCommand = useRef<{ signature: string; requestKey: string } | null>(null);
-  const workspaceId = useWorkspaceStore((state) => state.currentId);
   const scroll = useChatScroll(entry.lastSeq, selectedId);
-  const writingPage = Boolean(currentWorkspaceId) && page?.kind === "writing";
+  const [flushError, setFlushError] = useState("");
+  const preparing = useRef(false);
+  useEffect(() => setFlushError(""), [currentWorkspaceId, selectedId]);
 
-  useEffect(() => {
-    if (!revisionPanel) {
-      setWritingView("chat");
-      return;
-    }
-    setWritingView(revisionPanel.tab);
-  }, [revisionPanel]);
-
-  useEffect(() => {
-    setWritingView("chat");
-    closeRevisionPanel();
-  }, [currentWorkspaceId, selectedId, chapterId, page?.kind, closeRevisionPanel]);
-
-  function showWritingView(next: "chat" | "revisions" | "style") {
-    if (next === "chat") {
-      setWritingView("chat");
-      return;
-    }
-    if (!writingPage || !currentWorkspaceId) return;
-    if (next === "revisions" && !chapterId) return;
-    setWritingView(next);
-    const reusable = revisionPanel && (next === "style" || revisionPanel.chapterId === chapterId);
-    if (!reusable) {
-      openRevisionPanel({
-        workspaceId: currentWorkspaceId,
-        chapterId: next === "revisions" ? chapterId : null,
-        revisionId: null,
-        tab: next,
-        conversationId: selectedId,
-      });
+  async function prepareConversation() {
+    if (!currentWorkspaceId) return true;
+    if (preparing.current) return false;
+    preparing.current = true;
+    try {
+      const flushed = await useWritingStore.getState().flushAndSeal(currentWorkspaceId);
+      if (useWorkspaceStore.getState().currentId !== currentWorkspaceId
+        || useConversationsStore.getState().selectedId !== selectedId) return false;
+      setFlushError(flushed ? "" : "正文未保存，请先在稿纸处理冲突或重试保存。");
+      return flushed;
+    } finally {
+      preparing.current = false;
     }
   }
 
@@ -222,7 +230,7 @@ export default function ConversationPanel({ onBackToDetail, onRevise }: {
   }, [running, selectedId]);
 
   const captureSelection = async () => {
-    if (!capture || !workspaceId || !selectedId || captureBusy) return;
+    if (!capture || !currentWorkspaceId || !selectedId || captureBusy) return;
     const signature = JSON.stringify([selectedId, capture.turnId, capture.role, capture.text]);
     if (captureCommand.current?.signature !== signature) {
       captureCommand.current = { signature, requestKey: requestKey("idea-selection") };
@@ -230,7 +238,7 @@ export default function ConversationPanel({ onBackToDetail, onRevise }: {
     setCaptureBusy(true);
     setCaptureError(null);
     try {
-      const view = await createIdea(workspaceId, {
+      const view = await createIdea(currentWorkspaceId, {
         body: capture.text,
         request_key: captureCommand.current.requestKey,
         origin: {
@@ -282,23 +290,22 @@ export default function ConversationPanel({ onBackToDetail, onRevise }: {
   // 参考只影响这一轮的材料；顺序即作者选择顺序，取消选择不影响已经打开的文件。
   const references = draftContext?.reference_paths ?? [];
   const textReferences = draftContext?.text_references ?? [];
-  const clueReferences = draftContext?.clue_references ?? [];
 
   const submit = async () => {
-    if (!canSend) return;
+    if (!canSend || !await prepareConversation()) return;
+    const latest = useConversationsStore.getState();
+    if ((latest.drafts[draftKeyOf(latest)] ?? "") !== draft || useWorkspaceStore.getState().selectedPath !== openPath) return;
+    const workbench = useWritingStore.getState().workbench;
+    const prose = workbench?.workspace_id === currentWorkspaceId ? workbench?.chapter?.prose : null;
     // 焦点是这一轮的材料引用：发送时冻结，发送成功后清空；失败时保留在原槽位。
-    const focusPath = focus && focus.focus.kind !== "object" ? focus.focus.path : null;
-    const selectedPath = focusPath ?? openPath;
-    const selectedDigest = focusPath
-      ? focus?.focus.kind === "chapter" || focus?.focus.kind === "selection"
-        ? focus.focus.digest
-        : undefined
-      : openFile && openFile.path === openPath
-        ? openFile.digest
-        : undefined;
+    const focusPath = focus ? focus.focus.path : null;
+    const file = useWorkspaceStore.getState().file;
+    const selectedPath = focusPath ?? (chapterId && prose ? prose.path : openPath);
+    const selectedDigest = focusPath ? focus?.focus.digest
+      : prose?.path === selectedPath ? prose?.digest
+      : file?.path === selectedPath ? file?.digest : undefined;
     const context: ContextInput = {
       selected_path: selectedPath,
-      ...(sourceTaskChapter(workspaceId) !== undefined ? { state_chapter: sourceTaskChapter(workspaceId) } : {}),
       reference_paths: references,
       ...(focus ? { discussion_focus: focus.focus } : {}),
       observed_digests: selectedPath && selectedDigest ? { [selectedPath]: selectedDigest } : {},
@@ -306,7 +313,7 @@ export default function ConversationPanel({ onBackToDetail, onRevise }: {
     const submittedKey = focusKey;
     const result = await send(
       draft,
-      context.selected_path || context.reference_paths.length || context.discussion_focus || context.state_chapter !== undefined
+      context.selected_path || context.reference_paths.length || context.discussion_focus
         ? context
         : EMPTY_CONTEXT,
     );
@@ -348,7 +355,7 @@ export default function ConversationPanel({ onBackToDetail, onRevise }: {
             返回详情
           </button>
         )}
-        <button className="btn btn-gray px-2 py-1 text-[11px]" onClick={startNew}>
+        <button className="btn btn-gray px-2 py-1 text-[11px]" onClick={async () => { if (await prepareConversation()) startNew(); }}>
           新对话
         </button>
         <button
@@ -386,53 +393,7 @@ export default function ConversationPanel({ onBackToDetail, onRevise }: {
         <ModelSelector />
       </div>
 
-      {writingPage && (
-        <div className="flex flex-none items-center gap-2 border-b border-panel-edge bg-panel px-3 py-1.5">
-          <div className="grid min-w-0 flex-1 grid-cols-3 gap-1 text-xs" role="tablist" aria-label="写作工作区">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={writingView === "chat"}
-              className={`rounded-sm px-2 py-1.5 ${writingView === "chat" ? "bg-[#e6ddc4] font-semibold text-[#4b4737]" : "text-[#7a6f52] hover:bg-[#f1ead7]"}`}
-              onClick={() => showWritingView("chat")}
-            >
-              对话
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={writingView === "revisions"}
-              className={`rounded-sm px-2 py-1.5 disabled:cursor-not-allowed disabled:opacity-50 ${writingView === "revisions" ? "bg-[#e6ddc4] font-semibold text-[#4b4737]" : "text-[#7a6f52] hover:bg-[#f1ead7]"}`}
-              disabled={!chapterId}
-              title={chapterId ? undefined : "先在左侧选择章节"}
-              onClick={() => showWritingView("revisions")}
-            >
-              本章修订
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={writingView === "style"}
-              className={`rounded-sm px-2 py-1.5 ${writingView === "style" ? "bg-[#e6ddc4] font-semibold text-[#4b4737]" : "text-[#7a6f52] hover:bg-[#f1ead7]"}`}
-              onClick={() => showWritingView("style")}
-            >
-              写作约定
-            </button>
-          </div>
-          <Button
-            size="compact"
-            variant="primary"
-            className="shrink-0 whitespace-nowrap px-2 py-1.5 text-xs"
-            disabled={!onRevise}
-            disabledReason="正文还在读取，或这一页不是章节正文"
-            onClick={onRevise}
-          >
-            修改正文
-          </Button>
-        </div>
-      )}
-
-      <div className={writingView === "chat" ? "relative flex min-h-0 flex-1 flex-col" : "hidden"}>
+      <div className="relative flex min-h-0 flex-1 flex-col">
         <div
           ref={scroll.ref}
           className="chat-scroll"
@@ -460,7 +421,7 @@ export default function ConversationPanel({ onBackToDetail, onRevise }: {
               onRevert={onRevert}
               onRecord={onRecord}
               onReview={reviewHandler(turn)}
-              workspaceId={workspaceId}
+              workspaceId={currentWorkspaceId}
               conversationId={selectedId}
             />
           ))}
@@ -484,23 +445,9 @@ export default function ConversationPanel({ onBackToDetail, onRevise }: {
         )}
       </div>
 
-      {revisionPanel && currentWorkspaceId && (
-        <div className={writingView === "chat" ? "hidden" : "flex min-h-0 flex-1 flex-col"}>
-          <RevisionDrawer
-            key={`${currentWorkspaceId}:${selectedId}:${revisionPanel.chapterId}`}
-            workspaceId={currentWorkspaceId}
-            chapterId={revisionPanel.chapterId}
-            initialRevisionId={revisionPanel.revisionId}
-            autoAnalyze={revisionPanel.autoAnalyze}
-            conversationId={selectedId}
-            view={writingView === "style" ? "style" : "revisions"}
-            onShowStyle={() => showWritingView("style")}
-          />
-        </div>
-      )}
-
-      {writingView === "chat" && currentWorkspaceId && chapterId && (
+      {currentWorkspaceId && chapterId && (
         <RevisionReceipt
+          key={currentWorkspaceId + ":" + chapterId}
           workspaceId={currentWorkspaceId}
           chapterId={chapterId}
           conversationId={selectedId}
@@ -508,7 +455,8 @@ export default function ConversationPanel({ onBackToDetail, onRevise }: {
         />
       )}
 
-      {writingView === "chat" && <div className="chat-composer">
+      <div className="chat-composer">
+        {flushError && <p role="alert" className="text-xs text-[#8d3a2a]">{flushError}</p>}
         {error && (
           <div className="chat-error flex items-start gap-2">
             <span className="min-w-0 flex-1">{error}</span>
@@ -579,21 +527,12 @@ export default function ConversationPanel({ onBackToDetail, onRevise }: {
             </span>
           </div>
         )}
-        {clueReferences.length > 0 && <div className="mb-1 flex flex-wrap items-center gap-1 text-[10px]" aria-label="引用线索">
-          <span className="text-mute">本轮线索：</span>
-          {clueReferences.map(item => (
-            <span key={`${item.clue_id}:${item.clue_revision}`} data-clue-reference={item.clue_id}
-              className="inline-flex max-w-[14rem] items-center gap-1 rounded border border-row-edge px-1 py-0.5">
-              <span className="truncate" title={item.title || item.clue_id}>{item.title || "线索"}</span>
-              <button type="button" className="text-mute hover:text-fg" aria-label={`移除引用 ${item.title || item.clue_id}`}
-                onClick={() => useConversationsStore.getState().removeClueReference(item.clue_id, item.clue_revision)}>×</button>
-            </span>
-          ))}
-        </div>}
         {textReferences.length > 0 && <div className="text-reference-list" aria-label="引用选段">
           {textReferences.map(reference => <TextReferenceChip key={reference.id} reference={reference}
             onRemove={() => useConversationsStore.getState().removeTextReference(reference.id)} />)}
         </div>}
+        {currentWorkspaceId && <MemorySummary key={currentWorkspaceId} workspaceId={currentWorkspaceId}
+          conversationId={selectedId} running={Boolean(running || busyElsewhere)} />}
         <textarea
           className="chat-input"
           placeholder={
@@ -614,7 +553,7 @@ export default function ConversationPanel({ onBackToDetail, onRevise }: {
         />
         <div className="chat-send-row">
           <ConversationUsageBar
-            workspaceId={workspaceId}
+            workspaceId={currentWorkspaceId}
             conversationId={selectedId}
             refreshKey={entry.lastSeq}
           />
@@ -634,7 +573,7 @@ export default function ConversationPanel({ onBackToDetail, onRevise }: {
           ) : (
             <>
               {resumable && (
-                <Button onClick={() => void resume()}>继续</Button>
+                <Button onClick={async () => { if (await prepareConversation()) void resume(); }}>继续</Button>
               )}
               <Button
                 variant="primary"
@@ -646,7 +585,7 @@ export default function ConversationPanel({ onBackToDetail, onRevise }: {
             </>
           )}
         </div>
-      </div>}
+      </div>
 
       {capture && (
         <button

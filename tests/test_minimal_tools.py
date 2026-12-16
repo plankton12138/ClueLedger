@@ -7,14 +7,14 @@ from pathlib import Path
 
 import pytest
 
-from hastings.workspace.agent import RunContext, prepare_request_inputs
-from hastings.workspace.errors import WorkspaceError
-from hastings.workspace.files import Workspace
-from hastings.workspace.git import GitRepo
-from hastings.workspace.materials import MaterialLedger
-from hastings.workspace.minimal_tools import MINIMAL_TOOL_NAMES, build_minimal_tools
-from hastings.workspace.service import WriteSession
-from hastings.workspace.style_io import write_style_document
+from hastings.workspace.chat.agent import RunContext, prepare_request_inputs
+from hastings.workspace.chat.minimal_tools import MINIMAL_TOOL_NAMES, build_minimal_tools
+from hastings.workspace.chat.service import WriteSession
+from hastings.workspace.context.materials import MaterialLedger
+from hastings.workspace.core.errors import WorkspaceError
+from hastings.workspace.files.git import GitRepo
+from hastings.workspace.files.style_io import write_style_document
+from hastings.workspace.files.workspace import Workspace
 
 _STRUCTURE_V1 = """# 雪见馆 · 全书结构
 
@@ -233,3 +233,61 @@ def test_minimal_version_log_diff_show_and_non_destructive_restore(tmp_path: Pat
     history = [c.sha for c in GitRepo(workspace.root).log(limit=10)]
     assert v2_commit in history
     assert v1_commit in history
+
+
+def test_readonly_revision_tools(tmp_path: Path) -> None:
+    from hastings.workspace.revisions.store import RevisionStore, record_prose_revision
+
+    workspace = Workspace.create(tmp_path / "book")
+    run, _ = _make_run(workspace)
+    assert run.state_root
+    record = record_prose_revision(
+        RevisionStore(run.state_root),
+        path="正文/0001 雪.md",
+        chapter_id="ch",
+        before_text="风停了",
+        after_text="雪落了",
+        before_digest="a",
+        after_digest="b",
+        author_note="直接写景",
+        tags=["节奏"],
+    )
+    assert record
+    tools = _tool_map(workspace, run)
+    path = f"修订/{record.id}.md"
+
+    async def scenario() -> None:
+        read = tools["read"].execute
+        listing = await read("list", {})
+        assert "修订/INDEX.md" in {row["path"] for row in listing.details["files"]}
+        index = await read("index", {"path": "./修订/INDEX.md"})
+        assert index.details["readonly"] and path in index.details["text"]
+        assert "1 个片段（有效 0）" in index.details["text"]
+        (workspace.root / record.path).write_text(record.after_text, encoding="utf8")
+        index = await read("updated", {"path": "修订/INDEX.md"})
+        assert "1 个片段（有效 1）" in index.details["text"]
+        found = await read("search", {"path": "修订/INDEX.md", "query": "有效 1"})
+        assert found.details["hits"][0]["path"] == "修订/INDEX.md"
+        first = await read("first", {"path": path, "limit": 1})
+        assert first.details["readonly"] and first.details["truncated"]
+        second = await read("next", {"path": path, "cursor": first.details["next_cursor"]})
+        assert "雪落了" in second.details["text"]
+        for query, scope in [
+            ("直接写景", ""),
+            ("雪落了", path),
+            ("风停了", "修订/"),
+            ("节奏", "/"),
+        ]:
+            found = await read("search", {"path": scope, "query": query})
+            assert found.details["hits"][0]["path"] == path
+        for tool in ("edit", "write"):
+            for target in (path, "/修订/../a", "修订"):
+                with pytest.raises(WorkspaceError) as exc:
+                    await tools[tool].execute("fail", {"path": target})
+                assert exc.value.code == "REVISION_VFS_READONLY"
+        for target in ("修订/../a", "修订//a.md", "修订/./a.md", "修订/a/b.md"):
+            with pytest.raises(WorkspaceError) as exc:
+                await read("bad", {"path": target})
+            assert exc.value.code == "PATH_NOT_MANAGED"
+
+    asyncio.run(scenario())

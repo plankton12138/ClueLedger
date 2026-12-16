@@ -13,11 +13,9 @@ from typing import Any
 
 import pytest
 
-from hastings.workspace.agent import RunContext, build_tools
-from hastings.workspace.errors import WorkspaceError
-from hastings.workspace.files import Workspace
-from hastings.workspace.git import GitRepo
-from hastings.workspace.materials import (
+from hastings.workspace.chat.agent import RunContext, build_tools
+from hastings.workspace.chat.service import WriteSession
+from hastings.workspace.context.materials import (
     REFERENCE_PREREAD_CHARS,
     REFERENCE_PREREAD_TOTAL,
     ContextRequest,
@@ -30,10 +28,11 @@ from hastings.workspace.materials import (
     missing_spans,
     prepare_references,
     read_slice,
-    require_author_quote,
     verify_context,
 )
-from hastings.workspace.service import WriteSession
+from hastings.workspace.core.errors import WorkspaceError
+from hastings.workspace.files.git import GitRepo
+from hastings.workspace.files.workspace import Workspace
 from tau_agent.tools import AgentTool
 
 _CHAPTER = "正文/0001 雨夜.md"
@@ -354,14 +353,3 @@ def test_verify_context_reports_stale_version(tmp_path: Path) -> None:
         verify_context(workspace, snapshot)
     assert _code(stale) == "CONTEXT_SOURCE_STALE_CONFLICT"
     assert stale.value.details["sources"][0]["path"] == "正文/0001 甲.md"
-
-
-def test_require_author_quote_rejects_invented_text() -> None:
-    authors = ((1, "参考第一章修改第三章。"),)
-    require_author_quote(authors, "参考第一章", 1, where="test")
-    with pytest.raises(WorkspaceError) as invented:
-        require_author_quote(authors, "模型觉得可以改", None, where="test")
-    assert _code(invented) == "REFERENCE_EVIDENCE_INVALID"
-    with pytest.raises(WorkspaceError) as wrong_seq:
-        require_author_quote(authors, "参考第一章", 9, where="test")
-    assert _code(wrong_seq) == "REFERENCE_EVIDENCE_INVALID"

@@ -12,8 +12,8 @@ import pytest
 
 from hastings.library import EntryDraft, ModuleLibrary
 from hastings.library.bindings import AssemblyService
-from hastings.workspace.errors import WorkspaceError
-from hastings.workspace.files import Workspace
+from hastings.workspace.core.errors import WorkspaceError
+from hastings.workspace.files.workspace import Workspace
 
 
 def _library(tmp_path: Path) -> ModuleLibrary:

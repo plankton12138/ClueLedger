@@ -1,5 +1,5 @@
 /**
- * 会话状态（0.4 V04-10）。
+ * 会话状态。
  *
  * 关注四件容易写错的事：新对话不落盘、首次发送才建会话、切会话不串事件与草稿、
  * 旧的异步响应不能覆盖后选的会话。API 模块整体替身，状态逻辑用真实代码。
@@ -1143,52 +1143,9 @@ describe("正文与装载模块的选段引用", () => {
 });
 
 
-  it("发送普通消息时带上已经恢复的线索引用，明确用途不夹带", async () => {
-    await useConversationsStore.getState().load("w1");
-    useConversationsStore.getState().newConversation();
-    const key = "new";
-    const reference = {
-      workspace_lineage: "ws",
-      clue_id: "clue_1",
-      clue_revision: "rev_1",
-      browse_as_of_chapter: 2,
-    };
-    useConversationsStore.setState(state => ({
-      draftContexts: { ...state.draftContexts, [key]: { ...(state.draftContexts[key] ?? { selected_path: null, reference_paths: [] }), clue_references: [reference] } },
-    }));
-    api.createConversationWithText.mockResolvedValue({
-      conversation_id: "c6",
-      turn_id: "t6",
-      started_at: "2026-10-22T13:00:00+08:00",
-      title: "写下一章",
-      request_key: "k6",
-    });
-    api.conversationMessages.mockResolvedValue({ events: [], last_seq: 0, active_turn: null });
-    api.streamEvents.mockImplementation(async function* () {
-      yield { ...FINISHED, seq: 1 };
-    });
-    await useConversationsStore.getState().send("继续写这一章");
-    const request = api.createConversationWithText.mock.calls[0][1] as {
-      context: { clue_references?: unknown[] };
-    };
-    expect(request.context.clue_references).toEqual([reference]);
-
-    api.createConversationWithText.mockClear();
-    useConversationsStore.getState().newConversation();
-    await useConversationsStore.getState().send("检查第三章", undefined, {
-      purpose: "review",
-      reviewPaths: ["正文/0003 书房.md"],
-    });
-    const review = api.createConversationWithText.mock.calls[0][1] as {
-      context: { clue_references?: unknown[] };
-    };
-    expect(review.context.clue_references).toBeUndefined();
-  });
-
-
-it("构思表单受理后即显示任务，不等待模型结束且保留普通草稿", async () => {
+it("保留草稿模式受理后即触发回调且不清空普通草稿", async () => {
   await useConversationsStore.getState().load("w1");
-  const text = "创建构思：\n湿手套的发现与对质";
+  const text = "创建结构：\n湿手套的发现与对质";
   useConversationsStore.getState().setDraft(text);
   let finish: () => void = () => undefined;
   const gate = new Promise<void>(resolve => { finish = resolve; });
@@ -1199,11 +1156,9 @@ it("构思表单受理后即显示任务，不等待模型结束且保留普通�
   const accepted = vi.fn();
   const submitted = useConversationsStore.getState().send(text, {
     ...EMPTY_CONTEXT,
-    story: { variant_id: "", revision: "", node_ids: [], purpose: "design" },
-  }, { purpose: "chat", storyAction: "create", preserveDraft: true, onAccepted: accepted });
+  }, { purpose: "chat", preserveDraft: true, onAccepted: accepted });
   await flush();
   expect(accepted).toHaveBeenCalledWith({ conversationId: "c1", turnId: "t1" });
-  expect(api.startTurn.mock.calls[0][2].story_action).toBe("create");
   expect(useConversationsStore.getState().drafts.c1).toBe(text);
   finish();
   await submitted;

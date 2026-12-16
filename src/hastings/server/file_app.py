@@ -1,4 +1,4 @@
-"""文件工作区独立应用（0.4）。
+"""文件工作区独立应用。
 
 与旧 ``server/app.py`` 的区别是装配范围：这里不挂 ``/api/v2``、不打开旧工作台数据库、
 不建按 slug 懒装配的会话注册表。0.4 的进程只服务「本地作品目录 + 应用状态目录」，
@@ -51,16 +51,14 @@ from hastings.workspace.api import (
     create_file_workspace_router,
     register_workspace_error_handlers,
 )
-from hastings.workspace.clue_api import create_clue_router
-from hastings.workspace.creative_api import create_creative_router
-from hastings.workspace.ideas_api import create_ideas_router
-from hastings.workspace.operation_api import create_operation_router
-from hastings.workspace.operations import OperationStore
-from hastings.workspace.run_registry import RunRegistry
-from hastings.workspace.service import ProviderFactory
-from hastings.workspace.service_hub import WorkspaceServices
-from hastings.workspace.state import RecentWorkspaces
-from hastings.workspace.story_api import create_story_router
+from hastings.workspace.chat.service import ProviderFactory
+from hastings.workspace.chat.state import RecentWorkspaces
+from hastings.workspace.core.run_registry import RunRegistry
+from hastings.workspace.ideas.api import create_ideas_router
+from hastings.workspace.ops.operation_api import create_operation_router
+from hastings.workspace.ops.operations import OperationStore
+from hastings.workspace.ops.service_hub import WorkspaceServices
+from hastings.workspace.revisions.api import create_story_router
 
 __all__ = [
     "configured_limits_factory",
@@ -153,9 +151,7 @@ def create_workspace_app(
         if resources.libraries_available
         else None
     )
-    app.include_router(create_clue_router(workspaces, library_proxy))
     app.include_router(create_story_router(workspaces, hub))
-    app.include_router(create_creative_router(workspaces, hub))
     if resources.models_available:
         app.include_router(
             create_model_router(

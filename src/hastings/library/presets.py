@@ -1,4 +1,4 @@
-"""七种预设模块类型（0.8 B）。
+"""七种预设模块类型。
 
 类型是应用支持的固定能力，实例才是作者的内容：同一类型可以创建多份人物、世界或故事线，
 两份同名人物不会自动合并。这里只放类型表与可筛选字段，不做存储，也不认识任何作品。
@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-from hastings.workspace.errors import WorkspaceError
+from hastings.workspace.core.errors import WorkspaceError
 
 __all__ = [
     "PRESETS",

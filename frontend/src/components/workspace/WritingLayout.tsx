@@ -1,12 +1,5 @@
-/**
- * 单一写作工作区。
- *
- * 左侧是全书结构与章节，中部只读展示结构、正文或模块；对话是唯一创作修改入口。
- * 窄屏时对话与稿纸切换显示，宽屏时对话持续可见。
- */
-
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { List, MessageSquare, PanelRight } from "lucide-react";
+import { List, MessageSquare } from "lucide-react";
 
 import { CHAT, SIDEBAR, useLayoutStore, writingLayout } from "../../state/layout";
 import { useWorkspaceStore } from "../../state/workspace";
@@ -16,27 +9,34 @@ import { EmptyState, StatusMessage } from "../ui/StatusMessage";
 import ConversationPanel from "./ConversationPanel";
 import ResizeHandle from "./ResizeHandle";
 import Paper from "./Paper";
-import { useSourceLocationStore } from "../../state/sourceLocation";
-import { SourceNotice, ModuleSourceReader } from "../clues/SourceReader";
+import WorkspaceModulePaper from "./WorkspaceModulePaper";
+import { useWorkspaceModulesStore } from "../../state/workspaceModules";
+import { useModuleLibraryStore } from "../../state/moduleLibrary";
 import { navigate, useWorkspacePage } from "../../state/navigation";
 import WritingNavigator from "../writing/WritingNavigator";
 import StructureView from "../writing/StructureView";
-import ChapterMarginIndex from "../writing/ChapterMarginIndex";
 import { useWritingStore } from "../../state/writing";
 import { STRUCTURE_PATH } from "../../api/structure";
 import EmptyWritingGuide from "../writing/EmptyWritingGuide";
-import { useRevisionPanelStore } from "../../state/revisions";
+import RevisionDrawer from "../writing/RevisionDrawer";
+import { preparePaperNavigation, useRevisionPanelStore } from "../../state/revisions";
+
+const MODULE_REQUEST = "帮我判断这个故事还需要哪些长期资料，比如人物小传、故事背景；需要的话请通过 模块/ 创建并装入。";
 
 export default function WritingLayout({ onOpen }: { onOpen: () => void }) {
   const prefs = useLayoutStore();
   const { file, loading, currentId, fileLoading, openingPath, ready } = useWorkspaceStore();
   const page = useWorkspacePage();
   const running = useConversationsStore(runningConversation);
-  const source = useSourceLocationStore(state => state.workspaceId === currentId ? state.location : null);
-  const sourceId = useSourceLocationStore(state => state.workspaceId === currentId ? state.evidenceId : null);
+  const selectedModule = useWorkspaceModulesStore(state => state.selected);
+  const moduleAssembly = useModuleLibraryStore(state => state.workspaceId === currentId ? state.assembly : null);
   const writingPage = page?.kind === "writing" && page.workspaceId === currentId ? page : null;
   const chapterId = writingPage?.chapterId ?? null;
   const prosePath = writingPage?.prosePath ?? null;
+  // 模块内容是全书页的一种阅读态：地址栏选了章节或正文，阅读区就按章节与正文走。
+  const moduleBinding = !chapterId && !prosePath && selectedModule?.workspaceId === currentId
+    ? moduleAssembly?.bindings.find(binding => binding.id === selectedModule.bindingId)
+    : undefined;
   const workbench = useWritingStore(state => state.workspaceId === currentId ? state.workbench : null);
   const writingLoading = useWritingStore(state => state.workspaceId === currentId ? state.loading : false);
   const writingError = useWritingStore(state => state.workspaceId === currentId ? state.error : null);
@@ -47,8 +47,9 @@ export default function WritingLayout({ onOpen }: { onOpen: () => void }) {
   const [width, setWidth] = useState(0);
   const [directory, setDirectory] = useState(false);
   const [compactChat, setCompactChat] = useState(false);
-  const [indexOpen, setIndexOpen] = useState(false);
-  const [editingChapter, setEditingChapter] = useState<string | null>(null);
+  const target = useRevisionPanelStore(state => state.target);
+  const revisionTarget = target?.workspaceId === currentId ? target : null;
+  const openRevisionPanel = useRevisionPanelStore(state => state.open);
   const closeRevisionPanel = useRevisionPanelStore(state => state.close);
   const container = useRef<HTMLDivElement>(null);
   const previousWorkspace = useRef<string | null>(null);
@@ -66,12 +67,7 @@ export default function WritingLayout({ onOpen }: { onOpen: () => void }) {
   const plan = writingLayout(width, { ...prefs, chatVisible: chat });
   const sidebar = plan.sidebar > 0;
   const directoryVisible = canDockDirectory ? sidebar : directory;
-  const hasIndex = Boolean(chapter?.index);
-  const expandedPaperWidth = width - (sidebar ? plan.sidebar + 6 : 0);
-  const inlineIndexAvailable = Boolean(hasIndex && !compact && expandedPaperWidth >= 980);
-  const indexAuxiliary = Boolean(indexOpen && hasIndex && !chat && !inlineIndexAvailable);
-  const auxiliaryVisible = chat || indexAuxiliary;
-  const paperVisible = !compact || !auxiliaryVisible;
+  const paperVisible = !compact || !chat;
 
   useEffect(() => {
     if (!currentId) return;
@@ -84,23 +80,20 @@ export default function WritingLayout({ onOpen }: { onOpen: () => void }) {
     if (chapter?.prose?.path) void useWorkspaceStore.getState().openPath(chapter.prose.path);
   }, [chapter?.prose?.path]);
   useEffect(() => {
-    if (compact && currentId && book && book.chapters.length === 0 && !book.structure_exists) {
+    if (!revisionTarget && compact && currentId && book && book.chapters.length === 0 && !book.structure_exists) {
       setCompactChat(true);
     }
-  }, [book, compact, currentId]);
+  }, [book, compact, currentId, revisionTarget]);
   useEffect(() => {
-    setIndexOpen(false);
-    setEditingChapter(null);
-    closeRevisionPanel();
-  }, [currentId, chapterId, closeRevisionPanel]);
-  useEffect(() => {
-    if (inlineIndexAvailable) setIndexOpen(false);
-  }, [inlineIndexAvailable]);
+    if (revisionTarget) {
+      setCompactChat(false);
+      setDirectory(false);
+    }
+  }, [revisionTarget]);
   useEffect(() => { if (prefs.chatReveal > 0) setCompactChat(true); }, [prefs.chatReveal]);
-  useEffect(() => { if (sourceId) setCompactChat(false); }, [sourceId]);
   useLayoutEffect(() => {
-    if (chat && !indexAuxiliary && prefs.chatReveal > 0) container.current?.querySelector<HTMLTextAreaElement>(".chat-input")?.focus();
-  }, [chat, indexAuxiliary, prefs.chatReveal]);
+    if (chat && prefs.chatReveal > 0) container.current?.querySelector<HTMLTextAreaElement>(".chat-input")?.focus();
+  }, [chat, prefs.chatReveal]);
   useLayoutEffect(() => {
     if (
       !chat || !currentId || !book || book.chapters.length > 0 || book.structure_exists
@@ -113,54 +106,55 @@ export default function WritingLayout({ onOpen }: { onOpen: () => void }) {
     if (previousWorkspace.current && previousWorkspace.current !== currentId) {
       setDirectory(false);
       setCompactChat(false);
-      setIndexOpen(false);
+      if (target?.workspaceId !== currentId) closeRevisionPanel();
     }
     previousWorkspace.current = currentId;
   }, [currentId]);
   useEffect(() => { setDirectory(false); }, [canDockDirectory]);
 
-  function selectStructure() {
+  function selectAsset(tab: "style" | "revisions") {
     if (!currentId) return;
+    setDirectory(false);
+    setCompactChat(false);
+    openRevisionPanel({
+      workspaceId: currentId, tab, chapterId: null, revisionId: null,
+      conversationId: useConversationsStore.getState().selectedId,
+    });
+  }
+  async function leavePaper() {
+    if (!currentId) return false;
+    const saved = await preparePaperNavigation(currentId);
+    if (useWorkspaceStore.getState().currentId !== currentId) return false;
+    setDirectory(false);
+    setCompactChat(false);
+    if (saved) closeRevisionPanel();
+    return saved;
+  }
+  async function selectStructure() {
+    if (!currentId || !await leavePaper()) return;
+    leaveModule();
     navigate({ kind: "writing", workspaceId: currentId, prosePath: STRUCTURE_PATH });
   }
-  function selectChapter(id: string) {
-    if (!currentId) return;
+  async function selectChapter(id: string) {
+    if (!currentId || !await leavePaper()) return;
+    leaveModule();
     navigate({ kind: "writing", workspaceId: currentId, chapterId: id });
   }
-  function selectProse(path: string) {
-    if (!currentId) return;
+  async function selectProse(path: string) {
+    if (!currentId || !await leavePaper()) return;
+    leaveModule();
     navigate({ kind: "writing", workspaceId: currentId, prosePath: path });
   }
-  function closeChat() {
-    if (compact) setCompactChat(false);
+  /** 模块内容是全书页上的阅读态：作者选了章节或正文，就退出它。 */
+  function leaveModule() {
+    if (useWorkspaceModulesStore.getState().selected) useWorkspaceModulesStore.getState().close();
   }
   function toggleChat() {
     if (!compact) return;
-    setCompactChat(value => {
-      if (!value) setIndexOpen(false);
-      return !value;
-    });
-  }
-  function toggleIndex() {
-    if (inlineIndexAvailable) {
-      closeChat();
-      return;
-    }
-    if (indexOpen) { setIndexOpen(false); return; }
-    closeChat();
-    setCompactChat(false);
-    setIndexOpen(true);
+    setCompactChat(value => !value);
   }
   function toggleSidebar() {
     if (canDockDirectory) prefs.toggleSidebar(); else setDirectory(value => !value);
-  }
-  function selectInformation(itemId: string) {
-    if (!currentId || !chapterId) return;
-    if (compact) setIndexOpen(false);
-    navigate(
-      { kind: "writing", workspaceId: currentId, chapterId, informationId: itemId },
-      true,
-    );
   }
   function prefillChat(text: string) {
     const conversations = useConversationsStore.getState();
@@ -173,6 +167,12 @@ export default function WritingLayout({ onOpen }: { onOpen: () => void }) {
   }
   function chooseStarter(text: string) {
     prefillChat(text);
+  }
+  function askForModules() {
+    prefillChat(MODULE_REQUEST);
+    if (!useLayoutStore.getState().chatVisible) useLayoutStore.getState().revealChat();
+    // 窄屏时侧栏是覆盖层，填完草稿就退回对话并收起覆盖层。
+    if (!canDockDirectory) setDirectory(false);
   }
   /** 结构尚未建立时，把作者带到对话；第一版结构必须由模型写入。 */
   function askForStructure() {
@@ -189,17 +189,23 @@ export default function WritingLayout({ onOpen }: { onOpen: () => void }) {
         ? <div className="ui-empty" role="status"><p>正在载入作品…</p></div>
         : <EmptyState action={<Button variant="primary" onClick={onOpen}>打开 / 新建</Button>}>打开一个作品目录</EmptyState>;
     }
-    if (source?.source.kind === "module") return <ModuleSourceReader />;
-    if (writingPage?.sourceId) return <Paper file={file} openingPath={openingPath} fileLoading={fileLoading} busy={loading} />;
+    if (revisionTarget) return <RevisionDrawer
+      workspaceId={currentId}
+      chapterId={revisionTarget.chapterId}
+      initialRevisionId={revisionTarget.revisionId}
+      autoAnalyze={revisionTarget.autoAnalyze}
+      conversationId={revisionTarget.conversationId}
+      view={revisionTarget.tab}
+      onShowStyle={() => openRevisionPanel({ ...revisionTarget, tab: "style" })}
+      onClose={closeRevisionPanel}
+    />;
+    if (moduleBinding) return <WorkspaceModulePaper key={`${currentId}:${moduleBinding.id}`} workspaceId={currentId} binding={moduleBinding} />;
     if (chapterId) {
       if (chapter) {
         if (!chapter.prose) return <div className="ui-empty" role="status"><p>这一章的正文文件缺失；刷新工作台后重新选择章节。</p></div>;
-        return <Paper file={file} openingPath={chapter.prose.path} fileLoading={fileLoading} busy={loading}
-          chapterId={file?.path === chapter.prose.path ? chapterId : null}
-          onRevisionExit={editingChapter === chapterId ? () => {
-            setEditingChapter(null);
-            if (compact) setCompactChat(true);
-          } : undefined} />;
+        return <Paper key={chapterId} file={file?.path === chapter.prose.path ? file : null}
+          openingPath={chapter.prose.path} fileLoading={fileLoading} busy={loading}
+          chapterId={chapterId} />;
       }
       if (writingError) return <div className="writing-load-error"><StatusMessage tone="error" action={<Button size="compact" onClick={() => void refreshWorkbench(currentId, { chapterId })}>重试</Button>}>{writingError}</StatusMessage></div>;
       return <div className="ui-empty" role="status"><p>正在读取章节…</p></div>;
@@ -219,7 +225,7 @@ export default function WritingLayout({ onOpen }: { onOpen: () => void }) {
         <div className="paper-lined min-h-full">
           {book.chapters.length === 0
             ? <EmptyWritingGuide onChoose={chooseStarter} />
-            : <p className="mx-auto max-w-2xl text-center text-sm text-mute">选择一章阅读</p>}
+            : <p className="mx-auto max-w-2xl text-center text-sm text-mute">选择一章开始写作</p>}
         </div>
       </div>
     </article>;
@@ -233,10 +239,6 @@ export default function WritingLayout({ onOpen }: { onOpen: () => void }) {
         onClick={toggleSidebar} disabled={!currentId} disabledReason="先打开作品目录">
         <List size={16} strokeWidth={2} aria-hidden="true" />侧栏
       </Button>
-      {chapterId && hasIndex && !inlineIndexAvailable && <Button size="compact" variant={indexAuxiliary ? "primary" : "secondary"} aria-pressed={indexAuxiliary}
-        onClick={toggleIndex} disabled={!hasIndex} disabledReason="这一章还没有索引">
-        <PanelRight size={16} strokeWidth={2} aria-hidden="true" />本章信息
-      </Button>}
       {compact && <Button size="compact" variant={chat ? "primary" : "secondary"} aria-pressed={chat} aria-controls="writing-chat"
         onClick={toggleChat} disabled={!currentId} disabledReason="先打开作品目录">
         <MessageSquare size={16} strokeWidth={2} aria-hidden="true" />{chatLabel}
@@ -252,10 +254,15 @@ export default function WritingLayout({ onOpen }: { onOpen: () => void }) {
             selectedChapterId={chapterId}
             selectedProsePath={prosePath}
             loading={writingLoading}
+            activeAsset={revisionTarget ? revisionTarget.tab === "style" ? "style" : "memory" : null}
+            onStyle={() => selectAsset("style")}
+            onMemory={() => selectAsset("revisions")}
             onStructure={selectStructure}
             onChapter={selectChapter}
             onProse={selectProse}
+            onAskModules={askForModules}
             onAskStructure={askForStructure}
+            onChooseModule={leavePaper}
             planRevision={workbench?.plan_revision ?? null}
           />
         </div>
@@ -263,35 +270,15 @@ export default function WritingLayout({ onOpen }: { onOpen: () => void }) {
       {sidebar && <ResizeHandle value={plan.sidebar} min={SIDEBAR.min} max={Math.min(SIDEBAR.max, width - plan.chat - plan.paperMin - 12)} label="侧栏宽度"
           onChange={prefs.setSidebarWidth} onReset={() => prefs.setSidebarWidth(SIDEBAR.default)} />}
       <section className="writing-paper module" role="region" aria-label="写作" hidden={!paperVisible}>
-        <div className="flex h-full min-h-0 flex-col"><SourceNotice /><div className="min-h-0 flex-1 flex flex-col">
+        <div className="flex h-full min-h-0 flex-col"><div className="min-h-0 flex-1 flex flex-col">
           {paperContent()}
         </div></div>
       </section>
-      {indexAuxiliary && currentId && (
-        <aside className="writing-detail module" role="region" aria-label="本章信息">
-          {chapter?.index ? <ChapterMarginIndex
-            index={chapter.index}
-            variant="panel"
-            activeItemId={writingPage?.informationId ?? null}
-            onLocate={(item) => selectInformation(item.item_id)}
-            onConfirm={(item) => {
-              if (currentId && chapterId && item.candidate_id) {
-                void useWritingStore.getState().confirmCandidate(currentId, chapterId, item.candidate_id);
-              }
-            }}
-          /> : null}
-        </aside>
-      )}
       {currentId && <>
         {chat && !compact && <ResizeHandle value={plan.chat} min={CHAT.min} max={Math.min(CHAT.max, width - plan.sidebar - plan.paperMin - (sidebar ? 12 : 6))}
           invert label="对话栏宽度" onChange={prefs.setChatWidth} onReset={() => prefs.setChatWidth(CHAT.default)} />}
         <div id="writing-chat" className="writing-chat module flex min-h-0 flex-col" hidden={!chat} style={{ width: compact ? "100%" : plan.chat }}>
-          <ConversationPanel
-            onRevise={chapterId && chapter?.prose && file?.path === chapter.prose.path && editingChapter !== chapterId ? () => {
-              setEditingChapter(chapterId);
-              if (compact) setCompactChat(false);
-            } : undefined}
-          />
+          <ConversationPanel />
         </div>
       </>}
     </div>

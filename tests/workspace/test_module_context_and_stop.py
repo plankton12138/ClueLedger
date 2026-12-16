@@ -10,10 +10,10 @@ from typing import Any
 import pytest
 
 from hastings.server.provider_runtime import ModelSnapshot
-from hastings.workspace.context import build_assembled_context, catalog_section
-from hastings.workspace.files import Workspace
-from hastings.workspace.service import TurnService
-from hastings.workspace.state import ConversationStore
+from hastings.workspace.chat.service import TurnService
+from hastings.workspace.chat.state import ConversationStore
+from hastings.workspace.context.builder import build_assembled_context, catalog_section
+from hastings.workspace.files.workspace import Workspace
 from tau_agent.messages import AssistantMessage, TextContent
 from tau_agent.provider_events import AssistantStartEvent, TextDeltaEvent
 

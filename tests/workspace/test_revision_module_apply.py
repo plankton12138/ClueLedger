@@ -14,19 +14,16 @@ import pytest
 from hastings.library import EntryDraft, ModuleLibrary
 from hastings.library.bindings import AssemblyService
 from hastings.server.provider_runtime import ModelSnapshot
-from hastings.workspace.chapter_write_policy import ChapterWritePolicy
-from hastings.workspace.chapter_writing import save_chapter_prose
-from hastings.workspace.files import Workspace
-from hastings.workspace.module_assembly import AssemblyStore
-from hastings.workspace.revision_analysis import (
+from hastings.workspace.files.workspace import Workspace
+from hastings.workspace.modules.assembly import AssemblyStore
+from hastings.workspace.revisions.analysis import (
     RevisionAnalysis,
     RevisionAnalysisService,
     RevisionAnalysisStore,
 )
-from hastings.workspace.revision_apply import apply_module_decisions
-from hastings.workspace.revision_store import RevisionStore
-from hastings.workspace.story_store import EMPTY_REVISION, StoryStore
-from hastings.workspace.writing_actions import create_chapter
+from hastings.workspace.revisions.apply import apply_module_decisions
+from hastings.workspace.revisions.chapter_writing import save_chapter_prose
+from hastings.workspace.revisions.store import RevisionStore, chapter_id_for_path
 from tau_agent.messages import AssistantMessage
 from tau_agent.provider_events import AssistantDoneEvent, TextDeltaEvent
 
@@ -63,30 +60,23 @@ def holder() -> _Holder:
 
 def _setup(tmp_path: Path) -> dict[str, Any]:
     workspace = Workspace.create(tmp_path / "book")
-    store = StoryStore(tmp_path / "state", workspace, format_version=5)
-    workspace.chapter_policy = ChapterWritePolicy(store)
-    created = create_chapter(
-        store,
-        workspace,
-        title="第七章",
-        after_chapter_id=None,
-        expected_plan_revision=EMPTY_REVISION,
-        request_key="chapter:module",
-    )
+    state_root = tmp_path / "state"
+    created = workspace.create_chapter("第七章")
+    chapter_id = chapter_id_for_path(created.path)
     draft = "# 第七章\n\n林岚很紧张，她害怕许砚继续追问。\n"
     saved = save_chapter_prose(
-        store,
         workspace,
-        chapter_id=created.chapter_id,
+        state_root,
+        chapter_id=chapter_id,
         text=draft,
-        expected_digest=created.prose_digest,
+        expected_digest=created.digest,
         request_key="save:draft",
     )
     edited_text = "# 第七章\n\n林岚把杯沿转了半圈。「你刚才说到哪儿了？」\n"
     edited = save_chapter_prose(
-        store,
         workspace,
-        chapter_id=created.chapter_id,
+        state_root,
+        chapter_id=chapter_id,
         text=edited_text,
         expected_digest=saved.prose_digest,
         request_key="save:edited",
@@ -123,7 +113,7 @@ def _setup(tmp_path: Path) -> dict[str, Any]:
     assert "直接解释自己的紧张" in raw
     return {
         "workspace": workspace,
-        "store": store,
+        "state_root": state_root,
         "library": library,
         "module_id": module_id,
         "base_revision": base_revision,
@@ -160,13 +150,13 @@ def _payload(hunk_id: str, setup: dict[str, Any]) -> str:
 
 def _ready_analysis(setup: dict[str, Any], holder: _Holder) -> RevisionAnalysis:
     workspace = setup["workspace"]
-    store = setup["store"]
-    detail = RevisionStore(store.root).detail(setup["revision_id"], setup["text"])
+    state_root = setup["state_root"]
+    detail = RevisionStore(state_root).detail(setup["revision_id"], setup["text"])
     assert detail is not None
     hunk_id = detail.hunks[0].id
     holder.text = _payload(hunk_id, setup)
     service = RevisionAnalysisService(
-        state_root=store.root,
+        state_root=state_root,
         workspace=workspace,
         provider_factory=holder,
         library=setup["library"],
@@ -203,7 +193,7 @@ def test_module_decision_applies_as_workspace_revision(tmp_path: Path, holder: _
     assert decision.entry_digest == setup["entry_digest"]
 
     result = apply_module_decisions(
-        RevisionAnalysisStore(setup["store"].root),
+        RevisionAnalysisStore(setup["state_root"]),
         setup["workspace"],
         setup["library"],
         analysis_id=ready.id,
@@ -228,7 +218,7 @@ def test_module_decision_applies_as_workspace_revision(tmp_path: Path, holder: _
 def test_module_apply_rejects_entry_changed_after_analysis(tmp_path: Path, holder: _Holder) -> None:
     setup = _setup(tmp_path)
     ready = _ready_analysis(setup, holder)
-    store = RevisionAnalysisStore(setup["store"].root)
+    store = RevisionAnalysisStore(setup["state_root"])
     broken = replace(
         ready,
         decisions=[replace(ready.decisions[0], entry_digest="stale")],

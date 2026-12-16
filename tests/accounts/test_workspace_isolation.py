@@ -14,7 +14,7 @@ from hastings.accounts.runtime import AuthRuntime, build_auth_runtime
 from hastings.accounts.workspaces import UserWorkspaces
 from hastings.identity import bind_user_id, reset_user_id
 from hastings.server.file_app import create_workspace_app
-from hastings.workspace.errors import WorkspaceError
+from hastings.workspace.core.errors import WorkspaceError
 
 
 def _unconfigured_model() -> tuple[object, str]:

@@ -42,10 +42,15 @@ from hastings.server.file_app import (
 )
 from hastings.server.model_connections import ModelConnectionService
 from hastings.server.provider_config import DEFAULT_CONFIG_PATH
-from hastings.workspace.files import BODY_DIR, STRUCTURE_PATH, has_chapter_content, is_managed_path
-from hastings.workspace.module_assembly import ASSEMBLY_PATH, AssemblyStore
-from hastings.workspace.state import RecentWorkspaces
-from hastings.workspace.style_io import STYLE_PATH
+from hastings.workspace.chat.state import RecentWorkspaces
+from hastings.workspace.files.style_io import STYLE_PATH
+from hastings.workspace.files.workspace import (
+    BODY_DIR,
+    STRUCTURE_PATH,
+    has_chapter_content,
+    is_managed_path,
+)
+from hastings.workspace.modules.assembly import ASSEMBLY_PATH, AssemblyStore
 
 _WORKSPACES = "/api/file-workspaces"
 _BOOK = "work"

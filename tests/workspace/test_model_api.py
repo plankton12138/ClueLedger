@@ -22,7 +22,7 @@ from hastings.infrastructure.credentials import InMemoryCredentialStore
 from hastings.server.file_app import configured_provider_factory, create_workspace_app
 from hastings.server.model_connections import ModelConnectionService
 from hastings.server.provider_config import ProviderBook, load_server_config
-from hastings.workspace.state import RecentWorkspaces
+from hastings.workspace.chat.state import RecentWorkspaces
 from tau_agent.messages import AssistantMessage, TextContent
 from tau_agent.provider_events import AssistantDoneEvent, AssistantStartEvent
 

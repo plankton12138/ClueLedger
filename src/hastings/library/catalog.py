@@ -1,4 +1,4 @@
-"""库的基础索引（0.8 B）。
+"""库的基础索引。
 
 索引按**精确模块版本**生成：条目 ID、标题、别名、可筛选字段与字符数，全部由程序从已发布
 的条目原文提取，不调用模型，也不生成同义摘要。短条目本身就是查询结果。
@@ -17,7 +17,7 @@ from typing import Any
 
 from hastings.library.records import parse_entry
 from hastings.library.storage import LibraryStorage, atomic_write_text
-from hastings.workspace.errors import WorkspaceError
+from hastings.workspace.core.errors import WorkspaceError
 
 __all__ = ["CACHE_SCHEMA", "CatalogEntry", "CatalogRevision", "LibraryCatalog"]
 

@@ -6,14 +6,14 @@
 
 from __future__ import annotations
 
-from hastings.workspace.files import digest_bytes
-from hastings.workspace.structure_document import (
+from hastings.workspace.files.structure_document import (
     BUDGET_LIMIT,
     check_budget,
     split_iron_rules,
     structure_digest,
     structure_path,
 )
+from hastings.workspace.files.workspace import digest_bytes
 
 SAMPLE = """## 铁律
 1. 回收之前读者的主判断必须站错边。

@@ -13,9 +13,9 @@ import pytest
 from hastings.library import EntryDraft, ModuleLibrary
 from hastings.library.bindings import AssemblyService
 from hastings.library.derive import DERIVE_MARKER, derive_workspace
-from hastings.workspace.errors import WorkspaceError
-from hastings.workspace.files import Workspace
-from hastings.workspace.module_assembly import AssemblyStore
+from hastings.workspace.core.errors import WorkspaceError
+from hastings.workspace.files.workspace import Workspace
+from hastings.workspace.modules.assembly import AssemblyStore
 
 
 def _setup(tmp_path: Path) -> tuple[ModuleLibrary, AssemblyService, Workspace, dict, dict]:

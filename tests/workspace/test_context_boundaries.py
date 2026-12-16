@@ -10,11 +10,11 @@ from typing import Any
 import pytest
 from tests.workspace.test_compaction_service import SUMMARY, _seed, _service, _snapshot, _store
 
-from hastings.workspace.compaction import active_compaction
-from hastings.workspace.compaction_ops import CompactionRunner
-from hastings.workspace.conversation_usage import context_snapshot, summarize_events
-from hastings.workspace.errors import WorkspaceError
-from hastings.workspace.operations import Operation
+from hastings.workspace.context.compaction import active_compaction
+from hastings.workspace.context.compaction_ops import CompactionRunner
+from hastings.workspace.context.conversation_usage import context_snapshot, summarize_events
+from hastings.workspace.core.errors import WorkspaceError
+from hastings.workspace.ops.operations import Operation
 from tau_agent.messages import AssistantMessage, TextContent, ToolCall, message_text
 from tau_agent.provider_events import AssistantDoneEvent
 
@@ -323,23 +323,14 @@ def test_complete_segmented_summary_is_committed_once(tmp_path: Path):
     asyncio.run(scenario())
 
 
-def test_clue_identity_survives_service_compaction_and_overflow_retry(tmp_path: Path):
+def test_summary_survives_overflow_retry(tmp_path: Path):
     from tests.workspace.test_activity import _limits, _tool_round
 
-    from hastings.workspace.activity import ActivityStore
-    from hastings.workspace.compaction import summary_message
-    from hastings.workspace.model_activity import RecordedProvider
+    from hastings.workspace.context.compaction import summary_message
+    from hastings.workspace.ops.activity import ActivityStore
+    from hastings.workspace.ops.model_activity import RecordedProvider
     from tau_agent.messages import UserMessage
     from tau_agent.provider_events import AssistantErrorEvent
-
-    reference = {
-        "clue_id": "clue_exact",
-        "clue_revision": "rev_exact",
-        "browse_as_of_chapter": 2,
-        "inference_id": "goal_exact",
-        "inference_revision": "goal_revision",
-        "report_id": "cr_exact",
-    }
 
     class OverflowProvider(BoundaryProvider):
         async def stream_response(self, **kwargs):
@@ -362,22 +353,10 @@ def test_clue_identity_survives_service_compaction_and_overflow_retry(tmp_path: 
     async def scenario():
         summary_provider = BoundaryProvider()
         store = _store(tmp_path)
-        cid = _seed(store, context={"clue_references": [reference]})
+        cid = _seed(store)
         service = _service(tmp_path, summary_provider, store)
         record = await service.compact(cid)
-        assert record is not None and reference in record.clue_references
-        # 下一轮通过真实服务装配与发送，引用版本与章界进入实际请求。
-        service.auto_compaction = False
-        snapshot = _snapshot(summary_provider)
-        assert snapshot.limits is not None
-        snapshot = replace(snapshot, limits=replace(snapshot.limits, context_window_tokens=64_000))
-        service.provider_factory = lambda: snapshot
-        info = await service.accept("继续讨论，不修改文件", "after-summary", conversation_id=cid)
-        await service.wait(info.turn_id)
-        request = next(row for row in reversed(summary_provider.requests) if row["tools"])
-        actual = "\n".join(message_text(m) for m in request["messages"])
-        assert "clue_exact" in actual and "rev_exact" in actual and "第 2 章截止" in actual
-        assert "不是原文依据" in actual
+        assert record is not None
         # 供应商明确拒绝后，只压缩完整工具单元；应用摘要与最新作者消息都保留。
         provider = OverflowProvider()
         records = []
@@ -390,7 +369,7 @@ def test_clue_identity_survives_service_compaction_and_overflow_retry(tmp_path: 
             limits=_limits(20_000),
             keep_recent_tokens=3000,
         )
-        messages = [summary_message(record), UserMessage(content="只讨论线索")]
+        messages = [summary_message(record), UserMessage(content="继续讨论")]
         for index in range(4):
             messages.extend(_tool_round(f"read-{index}", "正文" * 300))
         messages.append(UserMessage(content="继续，不改正文"))
@@ -403,8 +382,7 @@ def test_clue_identity_survives_service_compaction_and_overflow_retry(tmp_path: 
         assert len(provider.requests) == 2
         for row in provider.requests:
             text = "\n".join(message_text(m) for m in row["messages"])
-            assert "clue_exact" in text and "rev_exact" in text and "cr_exact" in text
-            assert "第 2 章截止" in text and "不是原文依据" in text
+            assert "继续，不改正文" in text
         assert sum(k == "model_request_retried" for k, _ in records) == 1
 
     asyncio.run(scenario())

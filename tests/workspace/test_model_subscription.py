@@ -32,8 +32,8 @@ from hastings.server.model_credential import (
     mask_account,
 )
 from hastings.server.provider_config import ProviderBook, load_server_config
-from hastings.workspace.errors import WorkspaceError
-from hastings.workspace.state import RecentWorkspaces
+from hastings.workspace.chat.state import RecentWorkspaces
+from hastings.workspace.core.errors import WorkspaceError
 
 LEGACY = """providers:
 - name: deepseek

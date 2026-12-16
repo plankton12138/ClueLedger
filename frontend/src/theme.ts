@@ -19,8 +19,8 @@ export const theme = {
     // --- 文字 ---
     fg: "#29313A",
     fgStrong: "#242D37",
-    sub: "#626F7B", // 次级文字（V03-8.5 走查：4.82:1 on panel，达 WCAG AA）
-    mute: "#53626D", // 弱提示（占位符/旧版聊天元信息；V03-8.5 走查压暗）
+    sub: "#626F7B", // 次级文字（对比度 4.82:1 on panel，达 WCAG AA）
+    mute: "#53626D", // 弱提示（占位符/聊天元信息）
     faint: "#53626D", // eyebrow 小标
     // --- 金属顶栏 / 导航 ---
     chromeHigh: "#F5F5F6",

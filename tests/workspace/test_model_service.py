@@ -21,7 +21,7 @@ from hastings.server.model_connections import (
     credential_storage_kind,
 )
 from hastings.server.provider_config import ProviderBook, load_server_config
-from hastings.workspace.errors import WorkspaceError
+from hastings.workspace.core.errors import WorkspaceError
 
 LEGACY = """providers:
 - name: deepseek

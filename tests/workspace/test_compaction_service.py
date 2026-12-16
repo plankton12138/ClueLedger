@@ -16,11 +16,11 @@ import pytest
 from hastings.server.model_limits import ModelCapacity, resolve_model_limits
 from hastings.server.provider_config import ProviderProfile
 from hastings.server.provider_runtime import ModelSnapshot
-from hastings.workspace.compaction import active_compaction
-from hastings.workspace.conversation_context import replay_public_messages
-from hastings.workspace.errors import WorkspaceError
-from hastings.workspace.service import TurnService
-from hastings.workspace.state import ConversationStore, workspace_state_root
+from hastings.workspace.chat.service import TurnService
+from hastings.workspace.chat.state import ConversationStore, workspace_state_root
+from hastings.workspace.context.compaction import active_compaction
+from hastings.workspace.context.conversation_context import replay_public_messages
+from hastings.workspace.core.errors import WorkspaceError
 from tau_agent.messages import AssistantMessage, TextContent, message_text
 from tau_agent.provider_events import AssistantDoneEvent, AssistantStartEvent
 
@@ -131,8 +131,8 @@ def _service(tmp_path: Path, provider: Any, store: ConversationStore) -> TurnSer
 
 
 def store_root_workspace(tmp_path: Path):
-    from hastings.workspace.files import Workspace
-    from hastings.workspace.git import GitRepo
+    from hastings.workspace.files.git import GitRepo
+    from hastings.workspace.files.workspace import Workspace
 
     workspace = Workspace.create(tmp_path / "雪山旅馆")
     GitRepo(workspace.root).init()

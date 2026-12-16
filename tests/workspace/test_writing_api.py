@@ -1,4 +1,4 @@
-"""1.2 P1：格式 5 工作台、建章即建正文与只读正文投影。"""
+"""纯文件写作工作台接口测试。"""
 
 from __future__ import annotations
 
@@ -11,9 +11,9 @@ from fastapi.testclient import TestClient
 
 from hastings.server.file_app import create_workspace_app
 from hastings.server.provider_runtime import ModelSnapshot
-from hastings.workspace.state import RecentWorkspaces
-
-from .chapter_seed import seed_chapter
+from hastings.workspace.chat.state import RecentWorkspaces
+from hastings.workspace.files.workspace import Workspace
+from hastings.workspace.revisions.store import chapter_id_for_path
 
 
 class _NoModel:
@@ -44,6 +44,15 @@ def open_workspace(client: TestClient, tmp_path: Path) -> tuple[str, Path]:
     return body["id"], Path(body["path"])
 
 
+def _seed_chapter(root: Path, title: str) -> dict[str, str]:
+    view = Workspace(root).create_chapter(title)
+    return {
+        "chapter_id": chapter_id_for_path(view.path),
+        "path": view.path,
+        "prose_digest": view.digest,
+    }
+
+
 def test_author_chapter_create_route_is_removed(client: TestClient, tmp_path: Path) -> None:
     workspace_id, _ = open_workspace(client, tmp_path)
     response = client.post(
@@ -68,9 +77,7 @@ def test_writing_flow_through_http(client: TestClient, tmp_path: Path) -> None:
     assert book.json()["plan_revision"] is None
     assert book.json()["book"]["chapters"] == []
 
-    created_body = seed_chapter(
-        tmp_path / "state", workspace_id, root, title="第一章", request_key="chapter:1"
-    )
+    created_body = _seed_chapter(root, "第一章")
     chapter_id = created_body["chapter_id"]
     assert (root / created_body["path"]).exists()
 
@@ -79,8 +86,7 @@ def test_writing_flow_through_http(client: TestClient, tmp_path: Path) -> None:
     assert "can_start" not in chapter["chapter"]
     assert chapter["chapter"]["prose"]["editable"] is False
     assert "blocked_reason" not in chapter["chapter"]["prose"]
-    assert chapter["chapter"]["index"]["items"] == []
-    assert chapter["chapter"]["index"]["analysis"]["state"] == "unavailable"
+    assert chapter["chapter"]["index"] is None
 
     saved = client.put(
         f"{base}/chapters/{chapter_id}/prose",
@@ -88,14 +94,12 @@ def test_writing_flow_through_http(client: TestClient, tmp_path: Path) -> None:
             "text": "# 第一章\n\n林砚走进旅馆，柜台上有一双仍在滴水的手套。\n",
             "expected_digest": created_body["prose_digest"],
             "draft_revision": "local_1",
-            "candidate_id": None,
             "request_key": "save:1",
         },
     )
     assert saved.status_code == 200, saved.text
     saved_body = saved.json()
-    assert saved_body["index_revision"].startswith("idx_")
-    assert "chapter_revision" not in saved_body
+    assert saved_body["index"] is None
     assert (root / saved_body["path"]).exists()
 
     conflict = client.put(
@@ -104,7 +108,6 @@ def test_writing_flow_through_http(client: TestClient, tmp_path: Path) -> None:
             "text": "# 第一章\n\n另一版正文。\n",
             "expected_digest": created_body["prose_digest"],
             "draft_revision": "local_2",
-            "candidate_id": None,
             "request_key": "save:2",
         },
     )
@@ -126,19 +129,14 @@ def test_writing_flow_through_http(client: TestClient, tmp_path: Path) -> None:
 def test_rename_chapter_through_http(client: TestClient, tmp_path: Path) -> None:
     workspace_id, root = open_workspace(client, tmp_path)
     base = f"/api/file-workspaces/{workspace_id}/story"
-    created_body = seed_chapter(
-        tmp_path / "state",
-        workspace_id,
-        root,
-        title="第一章",
-        request_key="chapter:rename-seed",
-    )
+    created_body = _seed_chapter(root, "第一章")
+    book_before = client.get(f"{base}/workbench").json()
 
     renamed = client.put(
         f"{base}/chapters/{created_body['chapter_id']}",
         json={
             "title": "雨夜",
-            "expected_plan_revision": created_body["plan_revision"],
+            "expected_plan_revision": book_before["plan_revision"],
             "request_key": "chapter:rename",
         },
     )
@@ -153,63 +151,24 @@ def test_rename_chapter_through_http(client: TestClient, tmp_path: Path) -> None
     assert (root / created_body["path"]).read_text(encoding="utf-8").startswith("# 雨夜")
 
 
-def test_rename_unplanned_prose_through_http(client: TestClient, tmp_path: Path) -> None:
+def test_direct_markdown_file_appears_as_chapter_and_renames_title(
+    client: TestClient, tmp_path: Path
+) -> None:
     workspace_id, root = open_workspace(client, tmp_path)
     (root / "正文").mkdir(exist_ok=True)
-    (root / "正文" / "0001 旧稿.md").write_text("# 旧稿\n\n原有正文。\n", encoding="utf-8")
+    path = "正文/0001 旧稿.md"
+    (root / path).write_text("# 旧稿\n\n原有正文。\n", encoding="utf-8")
     base = f"/api/file-workspaces/{workspace_id}/story"
-    entry = client.get(f"{base}/workbench").json()["book"]["unplanned_prose"][0]
-    assert entry["name"] == "旧稿"
+
+    book = client.get(f"{base}/workbench").json()["book"]
+    assert [row["prose_path"] for row in book["chapters"]] == [path]
+    digest = Workspace(root).read(path).digest
 
     renamed = client.put(
         f"{base}/prose-title",
-        json={"path": entry["path"], "title": "新稿", "expected_digest": entry["digest"]},
+        json={"path": path, "title": "新稿", "expected_digest": digest},
     )
     assert renamed.status_code == 200, renamed.text
-
-    book = client.get(f"{base}/workbench").json()["book"]
-    updated = book["unplanned_prose"][0]
-    assert updated["name"] == "新稿"
-    assert updated["title"].endswith("新稿")
-    assert (root / entry["path"]).read_text(encoding="utf-8") == "# 新稿\n\n原有正文。\n"
-
-
-def test_unplanned_prose_is_readonly_in_workbench(client: TestClient, tmp_path: Path) -> None:
-    workspace_id, root = open_workspace(client, tmp_path)
-    (root / "正文").mkdir(exist_ok=True)
-    (root / "正文" / "0001 手稿.md").write_text("# 手稿\n\n原有正文。\n", encoding="utf-8")
-
-    book = client.get(f"/api/file-workspaces/{workspace_id}/story/workbench").json()
-    assert [row["path"] for row in book["book"]["unplanned_prose"]] == ["正文/0001 手稿.md"]
-
-    chapter = client.get(
-        f"/api/file-workspaces/{workspace_id}/story/workbench",
-        params={"prose_path": "正文/0001 手稿.md"},
-    )
-    assert chapter.status_code == 200, chapter.text
-    body = chapter.json()
-    assert body["chapter"]["plan"] is None
-    assert body["chapter"]["prose"]["editable"] is False
-    assert "blocked_reason" not in body["chapter"]["prose"]
-    assert body["chapter"]["index"] is None
-
-
-def test_author_adopt_route_is_removed(client: TestClient, tmp_path: Path) -> None:
-    workspace_id, root = open_workspace(client, tmp_path)
-    (root / "正文").mkdir(exist_ok=True)
-    (root / "正文" / "0001 手稿.md").write_text("# 手稿\n\n原有正文。\n", encoding="utf-8")
-    base = f"/api/file-workspaces/{workspace_id}/story"
-
-    response = client.post(
-        f"{base}/chapters/adopt",
-        json={
-            "path": "正文/0001 手稿.md",
-            "expected_plan_revision": "empty",
-            "request_key": "adopt:removed",
-        },
-    )
-
-    assert response.status_code in (404, 405), response.text
-    book = client.get(f"{base}/workbench").json()["book"]
-    assert book["chapters"] == []
-    assert [row["path"] for row in book["unplanned_prose"]] == ["正文/0001 手稿.md"]
+    assert (root / path).read_text(encoding="utf-8") == "# 新稿\n\n原有正文。\n"
+    updated_book = client.get(f"{base}/workbench").json()["book"]
+    assert updated_book["chapters"][0]["title"] == "新稿"

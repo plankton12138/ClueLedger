@@ -15,9 +15,9 @@ from pathlib import Path
 
 import pytest
 
-from hastings.workspace.errors import WorkspaceError
-from hastings.workspace.files import Workspace
-from hastings.workspace.git import GitRepo
+from hastings.workspace.core.errors import WorkspaceError
+from hastings.workspace.files.git import GitRepo
+from hastings.workspace.files.workspace import Workspace
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="需要本机安装 git")
 

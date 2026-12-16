@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from hastings.library import ModuleLibrary
 from hastings.library.presets import PRESETS
 from hastings.server.file_app import create_workspace_app
-from hastings.workspace.state import RecentWorkspaces
+from hastings.workspace.chat.state import RecentWorkspaces
 
 KEY = "http-request-1"
 

@@ -1,10 +1,3 @@
-/**
- * 对话里的修订回执。
- *
- * 作者保存过正文、或让模型改过稿后，对话输入框上方显示最近一次修订：来源、时间与
- * 改动处数。回执只负责带回「本章修订」状态；分析与建议都在那里完成。
- */
-
 import { useEffect, useState } from "react";
 
 import { errorMessage } from "../../api/errors";
@@ -41,16 +34,17 @@ export default function RevisionReceipt({
   const open = useRevisionPanelStore(state => state.open);
 
   useEffect(() => {
-    let cancelled = false;
+    let token = 0;
     async function load() {
+      const request = ++token;
       try {
         const page = await listRevisions(workspaceId, chapterId);
-        if (!cancelled) {
+        if (request === token) {
           setLatest(page.items[0] ?? null);
           setError(null);
         }
       } catch (exc) {
-        if (!cancelled) setError(errorMessage(exc, "修订回执"));
+        if (request === token) setError(errorMessage(exc, "修订回执"));
       }
     }
     void load();
@@ -60,7 +54,7 @@ export default function RevisionReceipt({
     }
     window.addEventListener("hastings:revision-changed", onChanged);
     return () => {
-      cancelled = true;
+      token++;
       window.removeEventListener("hastings:revision-changed", onChanged);
     };
   }, [workspaceId, chapterId, refreshToken]);

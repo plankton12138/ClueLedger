@@ -1,36 +1,23 @@
-/**
- * 单一写作页的状态。
- *
- * 这里保存三件与页面生命周期无关的东西：服务端工作台投影、按章节分开的正文草稿、
- * 目标化候选。切换章节不会丢掉正在写的文字；草稿同时写入本地存储，刷新或网络中断后
- * 仍可恢复。保存一律以服务端摘要为前提，冲突时保留本地文字并等待作者选择。
- */
+/** 按章节保留草稿，以服务端摘要检测冲突，以编辑会话合并连续改稿。 */
 
 import { create } from "zustand";
 
+import { parseRevisionTags } from "../api/revisions";
 import { errorMessage } from "../api/errors";
 import { WorkspaceApiError } from "../api/workspace";
 import { useWorkspaceStore } from "./workspace";
 import {
-  confirmIndexCandidate,
-  readAssist,
   readWorkbench,
   renameChapter as renameChapterApi,
   renameUnplannedProse as renameUnplannedProseApi,
-  reviewChapterIndex,
   saveChapterProse,
-  startAssist,
-  stopAssist,
   writingKey,
-  type AssistInput,
-  type CandidateStatus,
   type WritingWorkbenchView,
   type WorkbenchSelection,
 } from "../api/writing";
 
 const DRAFT_PREFIX = "hastings.writing.draft.";
 const AUTOSAVE_DELAY = 1200;
-const POLL_INTERVAL = 900;
 
 export interface DraftConflict {
   serverText: string;
@@ -42,6 +29,10 @@ export interface WritingDraft {
   /** 最后一次服务端确认的文字与摘要；保存前用它比较。 */
   baseText: string;
   baseDigest: string;
+  sessionBaselineText: string;
+  editSessionId: string;
+  sessionRevisionId: string | null;
+  coalescedSaves: number;
   dirty: boolean;
   saving: boolean;
   error: string | null;
@@ -50,18 +41,11 @@ export interface WritingDraft {
   /** 同一内容的网络重试复用同一个请求键。 */
   pendingKey: string | null;
   pendingText: string | null;
+  pendingMeta?: string | null;
   /** 最近一次保存产生的修订；首次起草或内容未变时为空。 */
   lastRevisionId: string | null;
-  /** 稿纸修订产生的草稿：只由「确认修改」入稿，不在加载或输入后自动保存。 */
+  /** 旧版待确认草稿恢复时不启动定时保存。 */
   confirmRequired: boolean;
-}
-
-export interface AssistState {
-  candidateId: string | null;
-  status: CandidateStatus | "idle";
-  text: string;
-  error: string | null;
-  stopping: boolean;
 }
 
 interface PersistedDraft {
@@ -71,6 +55,11 @@ interface PersistedDraft {
   confirmRequired?: boolean;
 }
 
+interface SaveOptions {
+  authorNote?: string;
+  tags?: string[];
+}
+
 interface WritingStore {
   workspaceId: string | null;
   selection: WorkbenchSelection;
@@ -78,7 +67,6 @@ interface WritingStore {
   loading: boolean;
   error: string | null;
   drafts: Record<string, WritingDraft>;
-  assists: Record<string, AssistState>;
 
   load(workspaceId: string, selection?: WorkbenchSelection): Promise<void>;
   refresh(workspaceId?: string, selection?: WorkbenchSelection): Promise<void>;
@@ -87,27 +75,17 @@ interface WritingStore {
   renameChapter(workspaceId: string, chapterId: string, title: string | null, expectedPlanRevision: string): Promise<string | null>;
   /** 修改未挂章节正文的首行标题；返回错误文案。 */
   renameProse(workspaceId: string, path: string, title: string, expectedDigest: string): Promise<string | null>;
-  save(workspaceId: string, chapterId: string): Promise<boolean>;
+  save(workspaceId: string, chapterId: string, options?: SaveOptions): Promise<boolean>;
   adoptServer(workspaceId: string, chapterId: string): Promise<void>;
-  overrideWithLocal(workspaceId: string, chapterId: string): Promise<boolean>;
+  overrideWithLocal(workspaceId: string, chapterId: string, options?: SaveOptions): Promise<boolean>;
   discardLocal(workspaceId: string, chapterId: string): Promise<void>;
+  flushAndSeal(workspaceId: string): Promise<boolean>;
   flush(workspaceId: string): void;
-
-  confirmCandidate(workspaceId: string, chapterId: string, candidateId: string): Promise<boolean>;
-  reviewIndex(workspaceId: string, chapterId: string): Promise<boolean>;
-
-  assistStart(workspaceId: string, key: string, input: AssistInput): Promise<void>;
-  assistStop(workspaceId: string, key: string): Promise<void>;
-  assistClear(key: string): void;
-  /** 轮询收到候选后更新；只在状态文件内部使用。 */
-  assistApply(key: string, candidate: { candidate_id: string; status: CandidateStatus; text: string; error: string | null }): void;
-  assistApplyError(key: string): void;
 
   reset(): void;
 }
 
 const saveTimers: Record<string, ReturnType<typeof setTimeout>> = {};
-const pollTimers: Record<string, ReturnType<typeof setInterval>> = {};
 let loadToken = 0;
 
 export function writingDraftKey(workspaceId: string, chapterId: string): string {
@@ -169,6 +147,20 @@ function clearPersisted(workspaceId: string, chapterId: string): void {
   }
 }
 
+function newSession(sessionBaselineText: string) {
+  return {
+    sessionBaselineText,
+    editSessionId: writingKey("edit"),
+    sessionRevisionId: null,
+    coalescedSaves: 0,
+  };
+}
+
+function cancelSave(key: string) {
+  clearTimeout(saveTimers[key]);
+  delete saveTimers[key];
+}
+
 function seedDraft(
   previous: Record<string, WritingDraft>,
   workspaceId: string,
@@ -178,6 +170,7 @@ function seedDraft(
 ): WritingDraft {
   const key = writingDraftKey(workspaceId, chapterId);
   const local = previous[key];
+  if (local?.saving || (local && !local.conflict && local.baseDigest === serverDigest)) return local;
   const persisted = readPersisted(workspaceId, chapterId);
   if (local?.conflict) {
     return {
@@ -188,20 +181,21 @@ function seedDraft(
     };
   }
   if (local?.dirty) {
-    // 本地有未提交文字：服务端正文未变就继续自动保存；正文变了才进入冲突。
-    if (local.baseDigest === serverDigest) return local;
+    // 本地还有未保存文字，服务端摘要已改变。
     return {
       ...local,
       conflict: { serverText, serverDigest },
       error: null,
       pendingKey: null,
       pendingText: null,
+      pendingMeta: null,
       lastRevisionId: local.lastRevisionId,
     };
   }
   if (persisted && persisted.text !== serverText) {
     const conflict = persisted.baseDigest === serverDigest ? null : { serverText, serverDigest };
     return {
+      ...newSession(serverText),
       text: persisted.text,
       baseText: conflict ? serverText : persisted.baseText,
       baseDigest: persisted.baseDigest || serverDigest,
@@ -212,12 +206,14 @@ function seedDraft(
       savedAt: null,
       pendingKey: null,
       pendingText: null,
+      pendingMeta: null,
       lastRevisionId: local?.lastRevisionId ?? null,
       confirmRequired: persisted.confirmRequired === true,
     };
   }
   clearPersisted(workspaceId, chapterId);
   return {
+    ...newSession(serverText),
     text: serverText,
     baseText: serverText,
     baseDigest: serverDigest,
@@ -228,6 +224,7 @@ function seedDraft(
     savedAt: null,
     pendingKey: null,
     pendingText: null,
+    pendingMeta: null,
     lastRevisionId: null,
     confirmRequired: false,
   };
@@ -235,24 +232,22 @@ function seedDraft(
 
 function scheduleSave(workspaceId: string, chapterId: string): void {
   const key = writingDraftKey(workspaceId, chapterId);
-  if (saveTimers[key]) clearTimeout(saveTimers[key]);
+  cancelSave(key);
   saveTimers[key] = setTimeout(() => {
     delete saveTimers[key];
-    void useWritingStore.getState().save(workspaceId, chapterId);
+    if (!useWritingStore.getState().drafts[key]?.confirmRequired) {
+      void useWritingStore.getState().save(workspaceId, chapterId);
+    }
   }, AUTOSAVE_DELAY);
-}
-
-function stopPoll(key: string): void {
-  const timer = pollTimers[key];
-  if (timer) clearInterval(timer);
-  delete pollTimers[key];
 }
 
 function flushDrafts(workspaceId: string, drafts: Record<string, WritingDraft>): void {
   const prefix = `${workspaceId}::`;
   for (const key of Object.keys(drafts)) {
     const draft = drafts[key];
-    if (key.startsWith(prefix) && draft?.dirty) void useWritingStore.getState().save(workspaceId, key.slice(prefix.length));
+    if (key.startsWith(prefix) && draft?.dirty && !draft.confirmRequired) {
+      void useWritingStore.getState().save(workspaceId, key.slice(prefix.length));
+    }
   }
 }
 
@@ -263,18 +258,20 @@ export const useWritingStore = create<WritingStore>()((set, get) => ({
   loading: false,
   error: null,
   drafts: {},
-  assists: {},
 
   async load(workspaceId, selection = {}) {
     const token = ++loadToken;
+    const beforeLoad = get().drafts;
     const previousWorkspace = get().workspaceId;
-    if (previousWorkspace && previousWorkspace !== workspaceId) flushDrafts(previousWorkspace, get().drafts);
+    if (previousWorkspace && previousWorkspace !== workspaceId) {
+      flushDrafts(previousWorkspace, get().drafts);
+      set({ workbench: null });
+    }
     set({
       workspaceId,
       selection,
       loading: true,
       error: null,
-      ...(previousWorkspace !== workspaceId ? { assists: {} } : {}),
     });
     try {
       const view = await readWorkbench(workspaceId, selection);
@@ -283,6 +280,10 @@ export const useWritingStore = create<WritingStore>()((set, get) => ({
       const chapter = view.chapter;
       if (chapter?.plan && chapter.prose) {
         const key = writingDraftKey(workspaceId, chapter.plan.id);
+        // 读取期间保存已完成，旧快照不能覆盖新的正文或摘要。
+        if (beforeLoad[key]?.baseDigest !== drafts[key]?.baseDigest) {
+          return get().load(workspaceId, selection);
+        }
         drafts[key] = seedDraft(
           drafts,
           workspaceId,
@@ -300,7 +301,7 @@ export const useWritingStore = create<WritingStore>()((set, get) => ({
       // 从本地存储恢复的未保存文字继续自动保存；冲突草稿等作者决定。
       const prefix = `${workspaceId}::`;
       for (const [key, draft] of Object.entries(get().drafts)) {
-        // 稿纸修订只由作者点「确认修改」入稿；其余未保存草稿继续自动保存。
+        // 兼容旧版本保留的待确认草稿。
         if (key.startsWith(prefix) && draft.dirty && !draft.conflict && !draft.confirmRequired) {
           scheduleSave(workspaceId, key.slice(prefix.length));
         }
@@ -327,18 +328,17 @@ export const useWritingStore = create<WritingStore>()((set, get) => ({
       text,
       dirty,
       error: null,
-      confirmRequired: dirty && (current.confirmRequired || confirmRequired),
+      confirmRequired: dirty && confirmRequired,
       // 新文字必须重新取请求键；同一文字的失败重试才复用旧键。
-      ...(text === current.pendingText ? {} : { pendingKey: null, pendingText: null }),
+      ...(text === current.pendingText ? {} : { pendingKey: null, pendingText: null, pendingMeta: null }),
     };
     set(state => ({ drafts: { ...state.drafts, [key]: next } }));
-    if (next.dirty) {
+    cancelSave(key);
+    if (next.dirty || next.conflict || next.saving) {
       writePersisted(workspaceId, chapterId, next);
       // 中文输入法组合期间先不排队保存；组合结束后再按同一次输入处理。
-      if (schedule) scheduleSave(workspaceId, chapterId);
+      if (schedule && !next.conflict) scheduleSave(workspaceId, chapterId);
     } else {
-      if (saveTimers[key]) clearTimeout(saveTimers[key]);
-      delete saveTimers[key];
       clearPersisted(workspaceId, chapterId);
     }
   },
@@ -385,11 +385,15 @@ export const useWritingStore = create<WritingStore>()((set, get) => ({
     }
   },
 
-  async save(workspaceId, chapterId) {
+  async save(workspaceId, chapterId, options) {
     const key = writingDraftKey(workspaceId, chapterId);
     const draft = get().drafts[key];
     if (!draft || draft.saving || !draft.dirty || draft.conflict) return false;
-    const requestKey = draft.pendingKey && draft.pendingText === draft.text
+    const authorNote = options?.authorNote?.trim() ?? "";
+    const tags = parseRevisionTags(options?.tags?.join(",") ?? "");
+    cancelSave(key);
+    const pendingMeta = JSON.stringify({ authorNote, tags, edit_session_id: draft.editSessionId });
+    const requestKey = draft.pendingKey && draft.pendingText === draft.text && draft.pendingMeta === pendingMeta
       ? draft.pendingKey
       : writingKey(`prose-${chapterId}`);
     const sent = draft.text;
@@ -402,16 +406,21 @@ export const useWritingStore = create<WritingStore>()((set, get) => ({
           error: null,
           pendingKey: requestKey,
           pendingText: sent,
+          pendingMeta,
         },
       },
     }));
     try {
       const result = await saveChapterProse(workspaceId, chapterId, {
         text: sent,
+        edit_session_id: draft.editSessionId,
+        ...(authorNote && { author_note: authorNote }),
+        ...(tags.length > 0 && { tags }),
         expected_digest: draft.baseDigest,
         draft_revision: requestKey,
         request_key: requestKey,
       });
+      if (get().drafts[key]?.editSessionId !== draft.editSessionId) return false;
       let followUp = false;
       set(state => {
         const current = state.drafts[key];
@@ -429,6 +438,9 @@ export const useWritingStore = create<WritingStore>()((set, get) => ({
           savedAt: new Date().toISOString(),
           pendingKey: null,
           pendingText: null,
+          pendingMeta: null,
+          sessionRevisionId: result.revision_id ?? (sent === current.sessionBaselineText ? null : current.sessionRevisionId),
+          coalescedSaves: current.coalescedSaves + (result.revision_id ? 1 : 0),
           lastRevisionId: result.revision_id ?? current.lastRevisionId,
           confirmRequired: false,
         };
@@ -436,7 +448,7 @@ export const useWritingStore = create<WritingStore>()((set, get) => ({
         const workbench = currentView?.workspace_id === workspaceId
           ? {
               ...currentView,
-              plan_revision: result.plan_revision,
+              plan_revision: result.plan_revision ?? currentView.plan_revision,
               chapter: currentView.chapter?.plan?.id === chapterId
                 ? {
                     ...currentView.chapter,
@@ -450,14 +462,14 @@ export const useWritingStore = create<WritingStore>()((set, get) => ({
                       digest: result.prose_digest,
                       editable: false as const,
                     },
-                    index: result.index,
+                    index: null,
                   }
                 : currentView.chapter,
             }
           : currentView;
         return { drafts: { ...state.drafts, [key]: nextDraft }, workbench };
       });
-      if (result.revision_id && typeof window !== "undefined") {
+      if ((result.revision_id || draft.sessionRevisionId) && typeof window !== "undefined") {
         window.dispatchEvent(
           new CustomEvent("hastings:revision-changed", { detail: { chapterId } }),
         );
@@ -465,10 +477,11 @@ export const useWritingStore = create<WritingStore>()((set, get) => ({
       const latest = get().drafts[key];
       if (latest?.dirty) {
         writePersisted(workspaceId, chapterId, latest);
-        if (followUp) scheduleSave(workspaceId, chapterId);
+        if (followUp && !saveTimers[key]) scheduleSave(workspaceId, chapterId);
       } else clearPersisted(workspaceId, chapterId);
       return true;
     } catch (error) {
+      if (get().drafts[key]?.editSessionId !== draft.editSessionId) return false;
       if (error instanceof WorkspaceApiError && error.code === "PROSE_DIGEST_MISMATCH") {
         const serverText = String(error.details.current_text ?? "");
         const serverDigest = String(error.details.current_digest ?? "");
@@ -481,6 +494,7 @@ export const useWritingStore = create<WritingStore>()((set, get) => ({
               error: null,
               pendingKey: null,
               pendingText: null,
+              pendingMeta: null,
               conflict: { serverText, serverDigest },
             },
           },
@@ -513,6 +527,7 @@ export const useWritingStore = create<WritingStore>()((set, get) => ({
         [key]: {
           ...state.drafts[key]!,
           text: draft.conflict!.serverText,
+          ...newSession(draft.conflict!.serverText),
           baseText: draft.conflict!.serverText,
           baseDigest: draft.conflict!.serverDigest,
           dirty: false,
@@ -521,6 +536,7 @@ export const useWritingStore = create<WritingStore>()((set, get) => ({
           conflict: null,
           pendingKey: null,
           pendingText: null,
+          pendingMeta: null,
           confirmRequired: false,
         },
       },
@@ -529,7 +545,7 @@ export const useWritingStore = create<WritingStore>()((set, get) => ({
     await get().refresh(workspaceId, { chapterId });
   },
 
-  async overrideWithLocal(workspaceId, chapterId) {
+  async overrideWithLocal(workspaceId, chapterId, options) {
     const key = writingDraftKey(workspaceId, chapterId);
     const draft = get().drafts[key];
     if (!draft?.conflict) return false;
@@ -538,6 +554,7 @@ export const useWritingStore = create<WritingStore>()((set, get) => ({
         ...state.drafts,
         [key]: {
           ...state.drafts[key]!,
+          ...newSession(draft.conflict!.serverText),
           baseText: draft.conflict!.serverText,
           baseDigest: draft.conflict!.serverDigest,
           dirty: true,
@@ -545,19 +562,19 @@ export const useWritingStore = create<WritingStore>()((set, get) => ({
           conflict: null,
           pendingKey: null,
           pendingText: null,
+          pendingMeta: null,
           confirmRequired: true,
         },
       },
     }));
     const latest = get().drafts[key];
     if (latest) writePersisted(workspaceId, chapterId, latest);
-    return get().save(workspaceId, chapterId);
+    return get().save(workspaceId, chapterId, options);
   },
 
   async discardLocal(workspaceId, chapterId) {
     const key = writingDraftKey(workspaceId, chapterId);
-    if (saveTimers[key]) clearTimeout(saveTimers[key]);
-    delete saveTimers[key];
+    cancelSave(key);
     clearPersisted(workspaceId, chapterId);
     set(state => {
       const drafts = { ...state.drafts };
@@ -567,181 +584,50 @@ export const useWritingStore = create<WritingStore>()((set, get) => ({
     await get().refresh(workspaceId, { chapterId });
   },
 
-  async confirmCandidate(workspaceId, chapterId, candidateId) {
-    const view = get().workbench;
-    const chapter = view?.workspace_id === workspaceId && view.chapter?.plan?.id === chapterId ? view.chapter : null;
-    if (!chapter?.prose) return false;
-    try {
-      await confirmIndexCandidate(workspaceId, candidateId, {
-        chapter_id: chapterId,
-        expected_prose_digest: chapter.prose.digest,
-        request_key: writingKey(`index-confirm-${candidateId}`),
-      });
-      await get().refresh(workspaceId, { chapterId });
-      return true;
-    } catch (error) {
-      useWorkspaceStore.getState().reportError(errorMessage(error, "确认入账"));
-      return false;
-    }
-  },
+  async flushAndSeal(workspaceId) {
+    const prefix = workspaceId + "::";
+    const keys = () => Object.keys(get().drafts).filter(key => key.startsWith(prefix));
+    for (const key of keys()) cancelSave(key);
 
-  async reviewIndex(workspaceId, chapterId) {
-    try {
-      await reviewChapterIndex(workspaceId, chapterId);
-      await get().refresh(workspaceId, { chapterId });
-      return true;
-    } catch (error) {
-      useWorkspaceStore.getState().reportError(errorMessage(error, "让模型看看本章"));
-      return false;
+    // 等待在途保存，再检查请求发出后作者是否继续输入。
+    while (true) {
+      const pending = keys().find(key => {
+        const draft = get().drafts[key];
+        return draft.saving || (draft.dirty && !draft.conflict);
+      });
+      if (!pending) break;
+      if (get().drafts[pending].saving) {
+        const ok = await new Promise<boolean>(resolve => {
+          const unsubscribe = useWritingStore.subscribe(state => {
+            const draft = state.drafts[pending];
+            if (draft?.saving) return;
+            unsubscribe();
+            resolve(Boolean(draft && !draft.error && !draft.conflict));
+          });
+        });
+        if (!ok) return false;
+      } else if (!await get().save(workspaceId, pending.slice(prefix.length))) {
+        return false;
+      }
     }
+    const drafts = { ...get().drafts };
+    if (keys().some(key => drafts[key].conflict)) return false;
+    for (const key of keys()) {
+      cancelSave(key);
+      drafts[key] = { ...drafts[key], ...newSession(drafts[key].baseText) };
+    }
+    set({ drafts });
+    return true;
   },
 
   flush(workspaceId) {
     flushDrafts(workspaceId, get().drafts);
   },
 
-  async assistStart(workspaceId, key, input) {
-    const existing = get().assists[key];
-    if (existing?.status === "streaming") return;
-    set(state => ({
-      assists: {
-        ...state.assists,
-        [key]: { candidateId: null, status: "streaming", text: "", error: null, stopping: false },
-      },
-    }));
-    try {
-      const candidate = await startAssist(workspaceId, input);
-      set(state => ({
-        assists: {
-          ...state.assists,
-          [key]: {
-            candidateId: candidate.candidate_id,
-            status: candidate.status,
-            text: candidate.text,
-            error: candidate.error,
-            stopping: false,
-          },
-        },
-      }));
-      if (candidate.status === "streaming") pollCandidate(workspaceId, key, candidate.candidate_id);
-    } catch (error) {
-      set(state => ({
-        assists: {
-          ...state.assists,
-          [key]: {
-            candidateId: null,
-            status: "failed",
-            text: "",
-            error: errorMessage(error, "模型辅助"),
-            stopping: false,
-          },
-        },
-      }));
-    }
-  },
-
-  async assistStop(workspaceId, key) {
-    const state = get().assists[key];
-    if (!state?.candidateId) return;
-    stopPoll(key);
-    set(current => ({
-      assists: {
-        ...current.assists,
-        [key]: { ...current.assists[key]!, stopping: true },
-      },
-    }));
-    try {
-      const candidate = await stopAssist(workspaceId, state.candidateId);
-      set(current => ({
-        assists: {
-          ...current.assists,
-          [key]: {
-            candidateId: candidate.candidate_id,
-            status: candidate.status,
-            text: candidate.text,
-            error: candidate.error,
-            stopping: false,
-          },
-        },
-      }));
-    } catch (error) {
-      set(current => ({
-        assists: {
-          ...current.assists,
-          [key]: {
-            ...current.assists[key]!,
-            stopping: false,
-            error: errorMessage(error, "停止生成"),
-          },
-        },
-      }));
-    }
-  },
-
-  assistClear(key) {
-    stopPoll(key);
-    set(state => {
-      const assists = { ...state.assists };
-      delete assists[key];
-      return { assists };
-    });
-  },
-
-  assistApply(key, candidate) {
-    set(state => ({
-      assists: {
-        ...state.assists,
-        [key]: {
-          candidateId: candidate.candidate_id,
-          status: candidate.status,
-          text: candidate.text,
-          error: candidate.error,
-          stopping: false,
-        },
-      },
-    }));
-  },
-
-  assistApplyError(key) {
-    set(state => ({
-      assists: {
-        ...state.assists,
-        [key]: {
-          ...state.assists[key],
-          status: "failed",
-          error: "读取候选状态失败；保留当前文字，稍后重试或重新生成。",
-        },
-      },
-    }));
-  },
-
   reset() {
     loadToken += 1;
     for (const timer of Object.values(saveTimers)) clearTimeout(timer);
     for (const key of Object.keys(saveTimers)) delete saveTimers[key];
-    for (const key of Object.keys(pollTimers)) stopPoll(key);
-    set({ workspaceId: null, selection: {}, workbench: null, loading: false, error: null, drafts: {}, assists: {} });
+    set({ workspaceId: null, selection: {}, workbench: null, loading: false, error: null, drafts: {} });
   },
 }));
-
-function pollCandidate(workspaceId: string, key: string, candidateId: string): void {
-  stopPoll(key);
-  pollTimers[key] = setInterval(() => {
-    void (async () => {
-      try {
-        const candidate = await readAssist(workspaceId, candidateId);
-        const state = useWritingStore.getState();
-        if (!state.assists[key] || state.workspaceId !== workspaceId) {
-          stopPoll(key);
-          return;
-        }
-        state.assistApply(key, candidate);
-        if (candidate.status !== "streaming") stopPoll(key);
-      } catch {
-        const state = useWritingStore.getState();
-        if (state.assists[key]) state.assistApplyError(key);
-        stopPoll(key);
-      }
-    })();
-  }, POLL_INTERVAL);
-}

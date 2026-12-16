@@ -10,9 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from hastings.workspace.errors import WorkspaceError
-from hastings.workspace.files import is_managed_path
-from hastings.workspace.module_assembly import (
+from hastings.workspace.core.errors import WorkspaceError
+from hastings.workspace.files.workspace import is_managed_path
+from hastings.workspace.modules.assembly import (
     ASSEMBLY_PATH,
     AssemblyStore,
     Binding,

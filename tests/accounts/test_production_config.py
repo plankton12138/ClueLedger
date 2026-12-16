@@ -19,7 +19,7 @@ from hastings.infrastructure.credentials import (
 from hastings.server.__main__ import StartupError, assemble_server
 from hastings.server.file_app import create_workspace_app
 from hastings.server.production import production_config_errors
-from hastings.workspace.state import RecentWorkspaces
+from hastings.workspace.chat.state import RecentWorkspaces
 
 
 def _unconfigured_model() -> object:

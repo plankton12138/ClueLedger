@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from hastings.workspace.compaction import (
+from hastings.workspace.context.compaction import (
     CompactionRecord,
     active_compaction,
     build_candidate,
@@ -23,8 +23,8 @@ from hastings.workspace.compaction import (
     source_digest,
     validate_candidate,
 )
-from hastings.workspace.conversation_context import replay_public_messages
-from hastings.workspace.errors import WorkspaceError
+from hastings.workspace.context.conversation_context import replay_public_messages
+from hastings.workspace.core.errors import WorkspaceError
 from tau_agent.messages import message_text
 
 

@@ -13,11 +13,11 @@ from typing import Any
 
 import pytest
 
-from hastings.workspace.agent import RunContext, build_harness
-from hastings.workspace.files import Workspace
-from hastings.workspace.git import GitRepo
-from hastings.workspace.service import WriteSession
-from hastings.workspace.tool_feedback import author_summary, budget_feedback
+from hastings.workspace.chat.agent import RunContext, build_harness
+from hastings.workspace.chat.service import WriteSession
+from hastings.workspace.chat.tool_feedback import author_summary, budget_feedback
+from hastings.workspace.files.git import GitRepo
+from hastings.workspace.files.workspace import Workspace
 from tau_agent.messages import AssistantMessage, TextContent, ToolCall, ToolResultMessage
 from tau_agent.provider_events import AssistantDoneEvent, AssistantStartEvent
 from tau_agent.tools import AgentToolResult

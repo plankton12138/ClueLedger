@@ -10,11 +10,11 @@ from __future__ import annotations
 from pathlib import Path
 
 from hastings.server.provider_runtime import ModelSnapshot
-from hastings.workspace.files import Workspace
-from hastings.workspace.materials import ContextSnapshot
-from hastings.workspace.prose_ledger import LEDGER_FILENAME, ProseLedger, save_ledger
-from hastings.workspace.service import TurnInfo, TurnService
-from hastings.workspace.state import ConversationStore, workspace_state_root
+from hastings.workspace.chat.service import TurnInfo, TurnService
+from hastings.workspace.chat.state import ConversationStore, workspace_state_root
+from hastings.workspace.context.materials import ContextSnapshot
+from hastings.workspace.files.prose_ledger import LEDGER_FILENAME, ProseLedger, save_ledger
+from hastings.workspace.files.workspace import Workspace
 
 _STRUCTURE = "## 铁律\n不写超自然力量\n\n## 骨架\n- 第 1 章：雨夜"
 
@@ -144,7 +144,7 @@ def test_modifying_an_archived_chapter_is_not_redirected(tmp_path: Path) -> None
 
 def test_focus_chapter_path_counts_as_metadata_target(tmp_path: Path) -> None:
     """章节/选段焦点也是任务元数据：焦点第 4 章、台账为空 → 改派第 1 章。"""
-    from hastings.workspace.materials import DiscussionFocus
+    from hastings.workspace.context.materials import DiscussionFocus
 
     service, workspace = _service(tmp_path)
     _seed_ledger(workspace, {})

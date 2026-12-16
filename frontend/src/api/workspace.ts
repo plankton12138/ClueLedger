@@ -167,17 +167,8 @@ export interface IdeaReferenceInput {
   revision_id: string;
 }
 
-/** 从详情或正文带入的讨论焦点；只定位材料，写权限仍由本轮文字决定。 */
+/** 从正文带入的讨论焦点；只定位材料，写权限仍由本轮文字决定。 */
 export type DiscussionFocusInput =
-  | {
-      kind: "object";
-      object_kind: "node" | "clue";
-      object_id: string;
-      variant_id: string | null;
-      story_revision: string | null;
-      clue_revision?: string;
-      view_revision?: string;
-    }
   | { kind: "chapter"; path: string; digest: string }
   | {
       kind: "selection";
@@ -194,19 +185,8 @@ export interface ContextInput {
   selected_path: string | null;
   /** 顺序即作者选择顺序；服务端按路径去重。 */
   reference_paths: string[];
-  clue_references?: ClueReferenceInput[];
   idea_references?: IdeaReferenceInput[];
-  /** 本轮要看的构思方案与位置：由「引用到对话」写入，服务端按修订复核。 */
-  story?: { variant_id: string; revision: string; node_ids: string[]; purpose?: string };
-  /** 作者主动开启核对讨论时的提醒目标；服务端核对指纹后才受理。 */
-  story_reconcile?: {
-    variant_id: string;
-    variant_revision: string;
-    node_id: string;
-    binding_ids: string[];
-    warning_fingerprint: string;
-  };
-  /** 作者从详情或正文带入的对象、章节或选段；发送时冻结。 */
+  /** 作者从正文带入的章节或选段；发送时冻结。 */
   discussion_focus?: DiscussionFocusInput;
   /** 客户端看到的版本，只对应本次当前路径与参考；不是服务端内容依据。 */
   observed_digests: Record<string, string>;
@@ -214,8 +194,6 @@ export interface ContextInput {
 
 /** 首次发送与续聊共用同一个请求：界面生成快照，重试复用同一个对象。 */
 export interface TurnInput {
-  /** 作者从创建构思入口明确发起的结构任务。 */
-  story_action?: "create";
   text: string;
   request_key: string;
   context: ContextInput;
@@ -223,8 +201,6 @@ export interface TurnInput {
   purpose?: "chat" | "review";
   /** 检查用途要核对的文件。 */
   review_paths?: string[];
-  /** 回答某条已持久化的问题；只用来认领原问题，不替代本轮文字。 */
-  reply_to_question?: string;
 }
 
 /** 没有选择任何材料时的空上下文。 */
@@ -249,17 +225,6 @@ export interface DraftContext {
   selected_path: string | null;
   reference_paths: string[];
   text_references?: TextReference[];
-  clue_references?: ClueReferenceInput[];
-}
-
-/** 对话里引用的线索：只给标识与看到的版本，正文由服务端按账本重建。 */
-export interface ClueReferenceInput {
-  workspace_lineage: string;
-  clue_id: string;
-  clue_revision: string;
-  browse_as_of_chapter: number;
-  /** 仅草稿显示用的标题；请求发送时不带。 */
-  title?: string;
 }
 
 /** 界面状态：上次看的正式会话、各会话草稿与草稿携带的参考（`new` 是未发送的新对话槽位）。 */
@@ -280,7 +245,6 @@ export interface ConversationUiPatch {
   draft_selected_path?: string | null;
   draft_reference_paths?: string[];
   draft_text_references?: TextReference[];
-  draft_clue_references?: ClueReferenceInput[];
 }
 
 /** 单条回复的完整性：块与响应各自成立，不代替整轮结果。 */
@@ -512,31 +476,6 @@ export type WorkspaceEvent =
         multiple?: boolean;
         truncated?: boolean;
       } | null;
-      operation_id?: string;
-      generation?: number;
-    })
-  | (EventBase & {
-      type: "story_changes_committed";
-      turn_id: string;
-      variant_id: string;
-      base_revision: string;
-      revision: string;
-      change_id: string;
-      operations: number;
-      operation_types?: string[];
-      changed?: string[];
-      labels?: string[];
-      operation_id?: string;
-      generation?: number;
-    })
-  | (EventBase & {
-      type: "story_change_noop";
-      turn_id: string;
-      variant_id: string;
-      base_revision?: string;
-      revision: string;
-      objects: { kind: string; id: string; label?: string }[];
-      reason: string;
       operation_id?: string;
       generation?: number;
     })

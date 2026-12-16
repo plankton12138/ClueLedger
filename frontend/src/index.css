@@ -613,18 +613,6 @@
     box-shadow: 0 0 0 2px rgba(71, 127, 164, .25);
   }
 
-  /* ===== 稿纸修订模式=====
-     编辑与差异共用纸面；差异按段落纵向展示，段内用删除/新增色区分。 */
-  .revision-bar {
-    display: flex;
-    flex: none;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px 12px;
-    padding: 8px 14px;
-    border-bottom: 1px solid var(--aqua-border);
-    background: var(--aqua-chrome-gradient);
-  }
   .revision-modes {
     display: inline-flex;
     flex: none;
@@ -645,10 +633,6 @@
     background: #fffdf6;
     color: theme("colors.sheetInk");
     font-weight: 600;
-  }
-  .revision-state {
-    font-size: 12px;
-    color: theme("colors.ui.secondaryText");
   }
   .revision-conflict {
     display: grid;
@@ -672,6 +656,32 @@
     background: #f8e4de;
     color: #8d3a2a;
     font-size: 12px;
+  }
+  .revision-stage { container-type: inline-size; }
+  .revision-stage > header .ui-button { flex: none; }
+  .revision-columns .ui-button[data-size="compact"] {
+    min-height: 28px;
+    padding: 4px 9px;
+    font-size: 12px;
+  }
+  .revision-stage .revision-modes button {
+    padding: 5px 8px;
+    font-size: 12px;
+  }
+  .revision-stage .revision-modes button.active {
+    color: #fffdf6;
+    background: #65583c;
+  }
+  .revision-columns[data-preview="false"] .revision-preview,
+  .revision-columns[data-preview="true"] .revision-management { display: none; }
+  @container (min-width: 720px) {
+    .revision-stage .revision-tabs { display: none; }
+    .revision-columns[data-preview] .revision-management { display: flex; flex: 7; }
+    .revision-columns[data-preview] .revision-preview {
+      display: flex;
+      flex: 5;
+      border-left: 1px solid #e2dbc6;
+    }
   }
   .revision-textarea {
     display: block;
@@ -1113,6 +1123,17 @@
   .writing-nav-top { flex: none; padding: 10px 8px 0; }
   .writing-structure { display: grid; gap: 2px; padding-bottom: 8px; border-bottom: 1px solid theme("colors.ui.edge"); }
   .writing-structure-row { display: flex; width: 100%; align-items: center; gap: 8px; }
+  .writing-layout .writing-structure .toc-row.on {
+    background: #f1ead7;
+    border-color: #d8cfb2;
+    color: #4b4737;
+    font-weight: 600;
+  }
+  .writing-layout .writing-structure .toc-row.justify-center {
+    min-height: 36px;
+    padding: 6px 2px;
+    font-size: 14px;
+  }
   .writing-structure-name { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
   .writing-structure-state { flex: none; color: theme("colors.ui.secondaryText"); font-size: 11px; font-weight: 500; }
   .writing-structure-state.ready { color: #4f7f4e; }
@@ -1247,7 +1268,7 @@
   .paper-toolbar { position: relative; display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-height: 53px; padding: 8px 14px; border-bottom: 1px solid var(--aqua-border); background: var(--aqua-chrome-gradient); }
   .paper-toolbar h2 { flex: 1; min-width: 4em; font-size: 17px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .paper-navigation, .paper-reading-tools { display: flex; flex: none; align-items: center; gap: 0; }
-  .revision-pending { color: #8a7451; font-size: 11px; white-space: nowrap; }
+
   .paper-navigation .ui-button, .paper-reading-tools > .ui-button { border-radius: 0; min-width: 34px; padding-inline: 7px; }
   .paper-navigation > :first-child, .paper-reading-tools > .ui-button:first-child { border-radius: 4px 0 0 4px; }
   .paper-navigation > :last-child, .paper-reading-tools > .ui-button:nth-child(2) { border-radius: 0 4px 4px 0; margin-left: -1px; }

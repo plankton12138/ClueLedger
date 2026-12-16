@@ -1,66 +1,18 @@
 /**
  * 写作工作台的接口。
  *
- * 与后端 `workspace/story_api.py`、`workspace/creative_api.py` 一一对应。页面只发送
- * 自然语言、章节标识与「读到的版本」，标识、修订与路径都由服务端生成；候选读取只按
- * 标识，不在客户端拼路径。
+ * 与后端 `workspace/story_api.py` 一一对应。页面只发送
+ * 自然语言、章节标识与「读到的版本」，标识、修订与路径都由服务端生成。
  */
 
 import { request } from "./workspace";
-
-export type AnchorState = "exact" | "relocated" | "missing" | "ambiguous" | "unavailable";
-export type Placement = "written" | "observed_candidate" | "alignment";
-export type AnalysisState = "not_needed" | "queued" | "running" | "ready" | "unavailable" | "failed" | "stale";
-
-export interface InformationOccurrence {
-  path: string;
-  digest: string;
-  quote: string;
-  start: number | null;
-  end: number | null;
-  state: AnchorState;
-}
-
-export interface InformationIndexItem {
-  item_id: string;
-  thread_id: string | null;
-  move_id: string | null;
-  label: string;
-  placement: Placement;
-  occurrences: InformationOccurrence[];
-  candidate_id: string | null;
-  explanation: string | null;
-}
-
-export interface IndexAnalysis {
-  state: AnalysisState;
-  based_on_digest: string | null;
-  operation_id: string | null;
-}
-
-export interface ChapterInformationIndex {
-  index_revision: string;
-  plan_revision: string;
-  context_revision: string;
-  prose_digest: string | null;
-  analysis: IndexAnalysis;
-  items: InformationIndexItem[];
-}
-
-export interface ChapterMoveView {
-  id: string;
-  thread_id: string;
-  thread_summary: string;
-  statement: string;
-  effect: string | null;
-}
 
 export interface ChapterPlanView {
   id: string;
   order: number;
   title: string | null;
   prose_path: string | null;
-  moves: ChapterMoveView[];
+  moves: Record<string, unknown>[];
 }
 
 export interface ChapterSummary {
@@ -71,25 +23,9 @@ export interface ChapterSummary {
   prose_path: string | null;
 }
 
-export interface InformationThreadSummary {
-  id: string;
-  summary: string;
-}
-
-export interface UnplannedProse {
-  path: string;
-  title: string;
-  /** 不含章序前缀的标题名，用于改名输入。 */
-  name: string;
-  digest: string;
-  chapter_number: number | null;
-}
-
 export interface WritingBookView {
   structure_exists: boolean;
   chapters: ChapterSummary[];
-  information_threads: InformationThreadSummary[];
-  unplanned_prose: UnplannedProse[];
 }
 
 export interface WritingProseView {
@@ -102,7 +38,7 @@ export interface WritingProseView {
 export interface ChapterView {
   plan: ChapterPlanView | null;
   prose: WritingProseView | null;
-  index: ChapterInformationIndex | null;
+  index?: null;
 }
 
 export interface ModelSupportView {
@@ -129,71 +65,11 @@ export interface WorkbenchSelection {
 export interface ProseSaveResult {
   path: string;
   prose_digest: string;
-  plan_revision: string;
-  context_revision: string;
-  index_revision: string;
-  index: ChapterInformationIndex;
-  analysis_job_id: string | null;
+  plan_revision: string | null;
   committed_change_id: string;
   /** 本次保存产生的修订；首次起草、纯追加或内容未变时为空。 */
   revision_id: string | null;
-}
-
-export type CandidateStatus = "streaming" | "ready" | "stale" | "failed" | "discarded";
-export type AssistKind =
-  | "chapter_direction"
-  | "title"
-  | "prose_draft"
-  | "prose_continue"
-  | "alignment_resolution"
-  | "idea"
-  | "module_content"
-  | "next_action";
-
-export interface CreativeTarget {
-  kind: string;
-  workspace_id?: string | null;
-  chapter_id?: string | null;
-  draft_id?: string | null;
-}
-
-export interface CandidateBase {
-  plan_revision?: string | null;
-  context_revision?: string | null;
-  prose_path?: string | null;
-  prose_digest?: string | null;
-  draft_revision?: string | null;
-}
-
-export interface ProposedBinding {
-  move_id: string;
-  quote: string;
-}
-
-export interface CreativeCandidate {
-  candidate_id: string;
-  workspace_id: string | null;
-  target: CreativeTarget;
-  kind: string;
-  text: string;
-  alternatives: string[];
-  base: CandidateBase;
-  proposed_bindings: ProposedBinding[];
-  status: CandidateStatus;
-  error: string | null;
-  request_key: string;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface AssistInput {
-  kind: AssistKind;
-  target: CreativeTarget;
-  base?: CandidateBase;
-  selection?: Record<string, unknown> | null;
-  author_note?: string | null;
-  draft_text?: string | null;
-  request_key: string;
+  index?: null;
 }
 
 /** 工作台的读取：选择章节时带 `chapter_id`，只读打开文件时带 `prose_path`。 */
@@ -237,7 +113,9 @@ export function saveChapterProse(
     text: string;
     expected_digest: string;
     draft_revision: string;
-    candidate_id?: string | null;
+    edit_session_id?: string;
+    author_note?: string;
+    tags?: string[];
     request_key: string;
   },
 ): Promise<ProseSaveResult> {
@@ -245,53 +123,6 @@ export function saveChapterProse(
     method: "PUT",
     body: JSON.stringify(input),
   });
-}
-
-export interface IndexConfirmResult {
-  chapter_id: string;
-  thread: { id: string; summary: string };
-  move: { id: string; thread_id: string; chapter_id: string; statement: string };
-  binding: { id: string; move_id: string; path: string; quote: string; start: number; end: number };
-  plan_revision: string;
-  change_id: string;
-}
-
-export function confirmIndexCandidate(
-  workspaceId: string,
-  candidateId: string,
-  input: { chapter_id: string; expected_prose_digest: string; request_key: string },
-): Promise<IndexConfirmResult> {
-  return request(`/${workspaceId}/story/index-candidates/${encodeURIComponent(candidateId)}/confirm`, {
-    method: "POST",
-    body: JSON.stringify(input),
-  });
-}
-
-export function reviewChapterIndex(
-  workspaceId: string,
-  chapterId: string,
-): Promise<{ analysis_job_id: string | null }> {
-  return request(`/${workspaceId}/story/chapters/${chapterId}/index-review`, { method: "POST" });
-}
-
-export function startAssist(workspaceId: string, input: AssistInput): Promise<CreativeCandidate> {
-  return request<CreativeCandidate>(`/${workspaceId}/creative-assists`, {
-    method: "POST",
-    body: JSON.stringify(input),
-  });
-}
-
-export function readAssist(workspaceId: string, candidateId: string): Promise<CreativeCandidate> {
-  return request<CreativeCandidate>(
-    `/${workspaceId}/creative-assists/${encodeURIComponent(candidateId)}`,
-  );
-}
-
-export function stopAssist(workspaceId: string, candidateId: string): Promise<CreativeCandidate> {
-  return request<CreativeCandidate>(
-    `/${workspaceId}/creative-assists/${encodeURIComponent(candidateId)}/stop`,
-    { method: "POST" },
-  );
 }
 
 /** 同一次操作重试沿用同一个键；新输入必须重新生成。 */

@@ -6,26 +6,17 @@ from pathlib import Path
 
 import pytest
 
-from hastings.workspace.errors import WorkspaceError
-from hastings.workspace.files import STRUCTURE_PATH, Workspace, managed_kind
-from hastings.workspace.structure_document import STRUCTURE_FILENAME, split_iron_rules
-from hastings.workspace.structure_io import read_structure_state, write_structure_document
+from hastings.workspace.core.errors import WorkspaceError
+from hastings.workspace.files.structure_document import STRUCTURE_FILENAME, split_iron_rules
+from hastings.workspace.files.structure_io import read_structure_state, write_structure_document
+from hastings.workspace.files.workspace import STRUCTURE_PATH, Workspace, managed_kind
 
 GOOD = "## 铁律\n第三人称限制视角。\n\n## 路线\n暴雪之夜逐步收束。\n"
 
 
 @pytest.fixture
 def workspace(tmp_path: Path) -> Workspace:
-    ws = Workspace.create(tmp_path / "书")
-
-    class NoPolicy:
-        """结构文件不经章节路径策略；若被调用即测试失败。"""
-
-        def require_write(self, path: str) -> None:  # pragma: no cover - 不应被调用
-            raise AssertionError(f"结构写入不应触发章节路径策略：{path}")
-
-    ws.chapter_policy = NoPolicy()  # type: ignore[assignment]
-    return ws
+    return Workspace.create(tmp_path / "书")
 
 
 def test_structure_path_constants_agree() -> None:

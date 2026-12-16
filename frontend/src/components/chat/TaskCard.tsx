@@ -1,5 +1,5 @@
 /**
- * 本轮任务卡（0.8 F4）。
+ * 本轮任务卡。
  *
  * 把「应用实际允许了什么、还缺哪些必读材料、最后做成了什么」收在一处。所有字段都由
  * 会话事件投影而来：授权与禁止项取自 `task_scope_set`，未读取自材料读取记录，执行事实
@@ -14,7 +14,7 @@ import type {
   TaskModuleContentGrant,
   TaskModuleGrant,
 } from "../../api/workspace";
-import { hasSavedStoryChanges, hasTaskCard, taskCardFacts, type ChatTurn, type TaskIntentKind } from "../../state/chatMessages";
+import { hasTaskCard, taskCardFacts, type ChatTurn, type TaskIntentKind } from "../../state/chatMessages";
 
 const INTENT_LABEL: Record<TaskIntentKind, string> = {
   discussion: "讨论",
@@ -85,8 +85,7 @@ function titleOf(turn: ChatTurn): string {
 export default function TaskCard({ turn }: { turn: ChatTurn }) {
   const facts = taskCardFacts(turn);
   if (!hasTaskCard(facts)) return null;
-  const recordingLabel = facts.recording === "no_change" && hasSavedStoryChanges(turn)
-    ? "构思已保存" : RECORDING_LABEL[facts.recording ?? "no_change"];
+  const recordingLabel = RECORDING_LABEL[facts.recording ?? "no_change"];
   const execution =
     facts.status === null
       ? ""

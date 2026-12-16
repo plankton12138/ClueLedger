@@ -10,15 +10,15 @@ from pathlib import Path
 
 import pytest
 
-from hastings.workspace.context import build_assembled_context
-from hastings.workspace.errors import WorkspaceError
-from hastings.workspace.files import Workspace
-from hastings.workspace.prose_ledger import ProseLedger
-from hastings.workspace.structure_assembly import (
+from hastings.workspace.context.builder import build_assembled_context
+from hastings.workspace.context.structure_assembly import (
     ledger_section,
     split_structure_layers,
     structure_section_text,
 )
+from hastings.workspace.core.errors import WorkspaceError
+from hastings.workspace.files.prose_ledger import ProseLedger
+from hastings.workspace.files.workspace import Workspace
 
 _STRUCTURE = "## 铁律\n不写超自然力量\n\n## 骨架\n- 第 1 章：雨夜"
 

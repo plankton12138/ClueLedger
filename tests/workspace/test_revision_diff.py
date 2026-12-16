@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from hastings.workspace.revision_diff import (
+from hastings.workspace.revisions.diff import (
     DiffHunk,
     active_hunk_ids,
     build_hunks,

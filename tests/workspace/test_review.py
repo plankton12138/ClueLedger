@@ -14,12 +14,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from hastings.server.file_app import create_workspace_app
-from hastings.workspace.agent import RunContext, build_tools
-from hastings.workspace.errors import WorkspaceError
-from hastings.workspace.files import Workspace
-from hastings.workspace.git import GitRepo
-from hastings.workspace.materials import MaterialLedger, SourceRef
-from hastings.workspace.review import (
+from hastings.workspace.chat.agent import RunContext, build_tools
+from hastings.workspace.chat.review import (
     ReviewDraft,
     ReviewEvidence,
     ReviewFinding,
@@ -28,8 +24,12 @@ from hastings.workspace.review import (
     publish_report,
     validate_report,
 )
-from hastings.workspace.service import WriteSession
-from hastings.workspace.state import RecentWorkspaces
+from hastings.workspace.chat.service import WriteSession
+from hastings.workspace.chat.state import RecentWorkspaces
+from hastings.workspace.context.materials import MaterialLedger, SourceRef
+from hastings.workspace.core.errors import WorkspaceError
+from hastings.workspace.files.git import GitRepo
+from hastings.workspace.files.workspace import Workspace
 from tau_agent.tools import AgentTool
 
 _CHAPTER = "正文/0003 书房.md"

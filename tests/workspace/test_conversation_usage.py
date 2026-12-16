@@ -15,7 +15,7 @@ import pytest
 
 from hastings.server.model_limits import ModelCapacity, ModelLimits, resolve_model_limits
 from hastings.server.provider_config import ProviderProfile
-from hastings.workspace.conversation_usage import (
+from hastings.workspace.context.conversation_usage import (
     ReportedUsage,
     UsageTotals,
     context_snapshot,

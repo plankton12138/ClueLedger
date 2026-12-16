@@ -1,4 +1,4 @@
-"""全局模块库：实例、不可变版本与发布（0.8 B）。
+"""全局模块库：实例、不可变版本与发布。
 
 一个库里有多个模块实例，同一种类型可以有很多份；每个实例的内容以**不可变版本**保存，
 作品只固定引用某个版本。这里的操作都不调用模型，也不读写任何作品文件。
@@ -35,8 +35,8 @@ from hastings.library.records import (
     validate_entries,
 )
 from hastings.library.storage import LibraryIdentity, LibraryStorage, now_iso
-from hastings.workspace.errors import WorkspaceError
-from hastings.workspace.materials import READ_MAX_CHARS, MaterialLedger, SourceRef
+from hastings.workspace.context.materials import READ_MAX_CHARS, MaterialLedger, SourceRef
+from hastings.workspace.core.errors import WorkspaceError
 
 __all__ = [
     "DEFAULT_PAGE_SIZE",

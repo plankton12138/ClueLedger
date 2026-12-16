@@ -1,7 +1,7 @@
 import { Button } from "../ui/Button";
 import { errorMessage } from "../../api/errors";
 /**
- * 连接表单（0.4 V04-9C 第二、三步）。
+ * 连接表单。
  *
  * 三个事实分开显示，不能用一个绿色「已连接」概括：连接已保存、凭据已配置、
  * 响应测试通过、工具测试通过。测试结果与「地址 + 协议 + Key + 模型」绑定，

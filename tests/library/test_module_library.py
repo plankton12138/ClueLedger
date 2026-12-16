@@ -13,8 +13,8 @@ import pytest
 
 from hastings.library import EntryDraft, ModuleLibrary
 from hastings.library.records import parse_entry
-from hastings.workspace.errors import WorkspaceError
-from hastings.workspace.materials import MaterialLedger
+from hastings.workspace.context.materials import MaterialLedger
+from hastings.workspace.core.errors import WorkspaceError
 
 _KEY = "req-00000001"
 

@@ -2,7 +2,7 @@ import RevertConfirmation from "../chat/RevertConfirmation";
 import { gitCommitDiff } from "../../api/workspace";
 import { Button } from "../ui/Button";
 /**
- * 改动与历史抽屉（0.4 V04-4）。
+ * 改动与历史抽屉。
  *
  * 显示三件事：仓库是否已启用版本记录、当前未记录的改动、提交历史与某次提交的差异。
  * 撤销只对最新一次应用提交生效，后端会校验 HEAD 与工作区是否干净，界面不代替它判断。

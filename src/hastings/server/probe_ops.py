@@ -23,12 +23,12 @@ from typing import TYPE_CHECKING, Any
 
 from hastings.identity import current_user_id
 from hastings.server.model_probe import ProbeResult
-from hastings.workspace.errors import WorkspaceError
-from hastings.workspace.operations import OPERATION_TERMINAL, Operation, utc_now
+from hastings.workspace.core.errors import WorkspaceError
+from hastings.workspace.ops.operations import OPERATION_TERMINAL, Operation, utc_now
 
 if TYPE_CHECKING:
     from hastings.server.model_connections import ConnectionDraft, ModelConnectionService
-    from hastings.workspace.operations import OperationStore
+    from hastings.workspace.ops.operations import OperationStore
 
 __all__ = ["ProbeOperation", "ProbeRunner"]
 

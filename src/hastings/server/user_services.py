@@ -1,4 +1,4 @@
-"""按账号装配模型、模块库与作品服务（v1.4 P2）。
+"""按账号装配模型、模块库与作品服务。
 
 server 模式不再共享一份 ``config.yaml``、系统凭据命名空间或私有模块库。每个账号首次
 访问时建立自己的 ``ProviderBook``、``ModelConnectionService``、授权服务与模块库；
@@ -26,12 +26,12 @@ from hastings.server.model_connections import ModelConnectionService
 from hastings.server.model_factory import configured_limits_factory, configured_provider_factory
 from hastings.server.platform_channel import PlatformChannel
 from hastings.server.provider_config import ProviderBook, load_server_config
-from hastings.workspace.errors import WorkspaceError
-from hastings.workspace.operations import OperationStore
-from hastings.workspace.run_registry import RunRegistry
-from hastings.workspace.service import ProviderFactory, TurnService
-from hastings.workspace.service_hub import WorkspaceServices
-from hastings.workspace.state import RecentWorkspaces
+from hastings.workspace.chat.service import ProviderFactory, TurnService
+from hastings.workspace.chat.state import RecentWorkspaces
+from hastings.workspace.core.errors import WorkspaceError
+from hastings.workspace.core.run_registry import RunRegistry
+from hastings.workspace.ops.operations import OperationStore
+from hastings.workspace.ops.service_hub import WorkspaceServices
 
 __all__ = [
     "LOCAL_KEY",

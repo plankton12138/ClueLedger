@@ -1,5 +1,5 @@
 /**
- * 会话事件的归并（V05-2B）。
+ * 会话事件的归并。
  *
  * 事件流是一条追加记录，界面上要看到的是「一轮里谁先说了什么」：作者要求、模型的
  * 思考与公开文字、工具执行、本轮结果。这里把这串事件折成按轮次分组的展示结构，
@@ -113,38 +113,9 @@ export interface ChatTurn {
   question: TurnQuestion | null;
   /** 受理时确定的任务目标；只用于说明这一轮要做什么。 */
   intentKind: TaskIntentKind | null;
-  /** 这一轮实际提交的构思结构与无需改动记录。 */
-  storyCommits: TurnStoryCommit[];
-}
-
-/** 正文未改动时，结构提交仍然是已保存的创作结果。 */
-export function hasSavedStoryChanges(turn: ChatTurn): boolean {
-  return turn.storyCommits.some(commit => !commit.noChange && commit.operations > 0);
-}
-
-/** 仅在完整任务已有正式收据且后续提交成功时，将参数/结构校验作为过程记录。 */
-export function hasLaterStorySubmission(turn: ChatTurn, itemIndex: number): boolean {
-  const item = turn.items[itemIndex];
-  if (turn.result?.status !== "completed" || !hasSavedStoryChanges(turn)
-    || item?.kind !== "tool" || item.tool.name !== "update_story" || item.tool.ok !== false
-    || !/^\[STORY_(ARGUMENTS_INVALID|CHANGE_INVALID|GRAPH_INVALID)\]/.test(item.tool.summary)) return false;
-  return turn.items.slice(itemIndex + 1).some(next => next.kind === "tool"
-    && next.tool.name === "update_story" && next.tool.ok === true && next.tool.args.mode !== "prepare");
 }
 
 export type TaskIntentKind = "discussion" | "structure" | "module" | "mixed" | "clarify";
-
-export interface TurnStoryCommit {
-  changeId: string;
-  variantId: string;
-  revision: string;
-  baseRevision: string;
-  labels: string[];
-  changed: string[];
-  operations: number;
-  noChange: boolean;
-  reason: string;
-}
 
 /** 一轮里持久化的问题：回答为空表示仍在等待作者。 */
 export interface TurnQuestion {
@@ -250,7 +221,6 @@ export interface TaskCardFacts {
   changedPaths: string[];
   reviewStatus: ReviewStatus | null;
   intentKind: TaskIntentKind | null;
-  storyCommits: TurnStoryCommit[];
   note: string;
 }
 
@@ -282,7 +252,6 @@ export function taskCardFacts(turn: ChatTurn): TaskCardFacts {
     changedPaths: turn.result?.changed_paths ?? [],
     reviewStatus: turn.review?.status ?? null,
     intentKind: turn.intentKind,
-    storyCommits: turn.storyCommits,
     note: turn.result?.note ?? "",
   };
 }
@@ -294,7 +263,6 @@ export function hasTaskCard(facts: TaskCardFacts): boolean {
     facts.requiredCount > 0 ||
     facts.status !== null ||
     facts.reviewStatus !== null ||
-    facts.storyCommits.length > 0 ||
     facts.moduleContentGrants.length > 0
   );
 }
@@ -323,7 +291,6 @@ const EMPTY_TURN = (id: string, at: string): ChatTurn => ({
   moduleChanges: [],
   question: null,
   intentKind: null,
-  storyCommits: [],
 });
 
 // -- 结构更新：只替换受影响的节点 -------------------------------------------
@@ -697,46 +664,6 @@ export function appendEvent(turns: ChatTurn[], event: WorkspaceEvent): ChatTurn[
       return withTurn(turns, event.turn_id, (turn) => ({
         ...turn,
         intentKind: event.kind,
-      }));
-    }
-    case "story_changes_committed": {
-      const commit: TurnStoryCommit = {
-        changeId: event.change_id,
-        variantId: event.variant_id,
-        revision: event.revision,
-        baseRevision: event.base_revision,
-        labels: event.labels ?? [],
-        changed: event.changed ?? [],
-        operations: event.operations,
-        noChange: false,
-        reason: "",
-      };
-      return withTurn(turns, event.turn_id, (turn) => ({
-        ...turn,
-        storyCommits: [
-          ...turn.storyCommits.filter((item) => item.changeId !== commit.changeId),
-          commit,
-        ],
-      }));
-    }
-    case "story_change_noop": {
-      const commit: TurnStoryCommit = {
-        changeId: `noop:${event.seq}`,
-        variantId: event.variant_id,
-        revision: event.revision,
-        baseRevision: event.base_revision ?? "",
-        labels: event.objects.map((item) => item.label ?? item.id),
-        changed: event.objects.map((item) => `${item.kind}:${item.id}`),
-        operations: 0,
-        noChange: true,
-        reason: event.reason,
-      };
-      return withTurn(turns, event.turn_id, (turn) => ({
-        ...turn,
-        storyCommits: [
-          ...turn.storyCommits.filter((item) => item.changeId !== commit.changeId),
-          commit,
-        ],
       }));
     }
     case "module_changes_prepared": {

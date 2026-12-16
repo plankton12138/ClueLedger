@@ -19,8 +19,8 @@ from tests.workspace.test_compaction_api import _snapshot as _compact_snapshot
 
 from hastings.server.file_app import create_workspace_app
 from hastings.server.provider_runtime import ModelSnapshot
-from hastings.workspace.service import ProviderFactory
-from hastings.workspace.state import ConversationStore, RecentWorkspaces, workspace_state_root
+from hastings.workspace.chat.service import ProviderFactory
+from hastings.workspace.chat.state import ConversationStore, RecentWorkspaces, workspace_state_root
 from tau_agent.messages import AssistantMessage, TextContent, message_text
 from tau_agent.provider_events import (
     AssistantDoneEvent,

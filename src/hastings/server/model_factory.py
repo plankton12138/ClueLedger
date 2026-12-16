@@ -14,8 +14,8 @@ from hastings.server.model_limits import ModelLimits, resolve_model_limits
 from hastings.server.platform_channel import PLATFORM_CONNECTION, PlatformChannel
 from hastings.server.provider_config import ProviderBook, ProviderConfigError
 from hastings.server.provider_runtime import ModelSnapshot, snapshot
-from hastings.workspace.errors import WorkspaceError
-from hastings.workspace.service import ProviderFactory
+from hastings.workspace.chat.service import ProviderFactory
+from hastings.workspace.core.errors import WorkspaceError
 from tau_ai.env import RuntimeProviderAuth
 
 __all__ = ["configured_limits_factory", "configured_provider_factory"]

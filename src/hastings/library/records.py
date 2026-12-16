@@ -1,4 +1,4 @@
-"""库条目的 Markdown 与头部字段（0.8 B）。
+"""库条目的 Markdown 与头部字段。
 
 一条条目 = 受控头部 + 自由正文。头部只放可筛选的短字段，长说明写在正文里；同一条目在
 模块内用稳定 ID 标识，改名不改 ID。这里负责渲染、解析与结构校验，不做发布与版本。
@@ -19,7 +19,7 @@ import yaml
 
 from hastings.library.ids import normalize_entry_id, source_path
 from hastings.library.presets import spec
-from hastings.workspace.errors import WorkspaceError
+from hastings.workspace.core.errors import WorkspaceError
 
 __all__ = [
     "MAX_BODY_CHARS",

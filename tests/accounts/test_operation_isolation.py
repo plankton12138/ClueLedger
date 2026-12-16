@@ -12,7 +12,7 @@ from hastings.accounts.email import read_outbox
 from hastings.accounts.runtime import AuthRuntime, build_auth_runtime
 from hastings.accounts.workspaces import UserWorkspaces
 from hastings.server.file_app import create_workspace_app
-from hastings.workspace.operations import Operation, OperationStore
+from hastings.workspace.ops.operations import Operation, OperationStore
 
 
 def _unconfigured_model() -> tuple[object, str]:

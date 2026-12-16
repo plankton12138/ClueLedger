@@ -1,4 +1,4 @@
-"""模型设置接口（V04-9B）。
+"""模型设置接口。
 
 路由挂在应用级 ``/api/model-*``，不放在作品目录之下：模型设置不依赖是否打开了作品，
 作者可以先连上供应商再去挑作品。
@@ -30,7 +30,7 @@ from hastings.server.model_limits import ModelCapacity
 from hastings.server.model_thinking import ThinkingLevel
 from hastings.server.provider_catalog import ProviderApi, ProviderPreset
 from hastings.server.provider_config import AuthMethod, ModelSelection
-from hastings.workspace.errors import WorkspaceError
+from hastings.workspace.core.errors import WorkspaceError
 
 if TYPE_CHECKING:
     from hastings.server.probe_ops import ProbeRunner

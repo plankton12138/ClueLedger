@@ -8,6 +8,7 @@
 import { request } from "./workspace";
 
 export type RevisionSource = "author" | "model" | "candidate" | "author_after_model";
+export type MemoryStatus = "pinned" | "auto" | "archived";
 export type DecisionTarget = "style" | "structure" | "module_entry" | "chapter_only";
 export type AnalysisStatus = "queued" | "running" | "ready" | "failed";
 
@@ -21,6 +22,10 @@ export interface RevisionSummary {
   after_digest: string;
   confirmed_at: string;
   author_message: string;
+  author_note: string;
+  memory_status: MemoryStatus;
+  selected_hunk_ids: string[];
+  tags: string[];
   operation_id: string;
   candidate_ref: string;
   conversation_id: string;
@@ -29,6 +34,36 @@ export interface RevisionSummary {
   removed_chars: number;
   active_hunk_count: number;
   analyzable: boolean;
+}
+
+export interface IncludedRevisionMemory {
+  id: string;
+  path: string;
+  source: RevisionSource;
+  memory_status: MemoryStatus;
+  author_note: string;
+  tags: string[];
+  hunk_ids: string[];
+  chars: number;
+}
+
+export interface RevisionMemoryExclusion {
+  id: string;
+  reason: "budget" | "limit";
+  chars: number;
+  location: string;
+}
+
+export interface RevisionMemoryPreview {
+  included: string[];
+  included_items: IncludedRevisionMemory[];
+  excluded: RevisionMemoryExclusion[];
+  used_chars: number;
+  budget_chars: number;
+  total_revisions: number;
+  partition_title: string;
+  rendered_text: string;
+  vfs_index_text: string;
 }
 
 export interface InlineSpan {
@@ -128,6 +163,46 @@ export function listRevisions(
   chapterId: string,
 ): Promise<{ chapter_id: string; path: string; items: RevisionSummary[] }> {
   return request(`/${workspaceId}/story/chapters/${chapterId}/revisions`);
+}
+
+export function parseRevisionTags(raw: string): string[] {
+  const tags = new Set<string>();
+  for (const part of raw.split(/[,，、]/)) {
+    const tag = Array.from(part.trim()).slice(0, 32).join("").trimEnd();
+    if (tag) tags.add(tag);
+    if (tags.size === 8) break;
+  }
+  return [...tags];
+}
+
+export function listWorkspaceRevisions(
+  workspaceId: string,
+  params: { chapterId?: string; status?: MemoryStatus; limit?: number } = {},
+): Promise<{ items: RevisionSummary[]; total: number }> {
+  const query = new URLSearchParams();
+  if (params.chapterId) query.set("chapter_id", params.chapterId);
+  if (params.status) query.set("status", params.status);
+  if (params.limit !== undefined) query.set("limit", String(params.limit));
+  return request(`/${workspaceId}/story/revisions${query.size ? `?${query}` : ""}`);
+}
+
+export type RevisionMemoryUpdate = Partial<Pick<
+  RevisionSummary, "author_note" | "memory_status" | "selected_hunk_ids" | "tags"
+>>;
+
+export function updateRevisionMemory(
+  workspaceId: string,
+  revisionId: string,
+  input: RevisionMemoryUpdate,
+): Promise<Pick<RevisionDetail, "revision" | "hunks" | "active_hunk_ids" | "analyzable" | "current_text_available">> {
+  return request(`/${workspaceId}/story/revisions/${revisionId}/memory`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
+export function readRevisionMemoryPreview(workspaceId: string): Promise<RevisionMemoryPreview> {
+  return request(`/${workspaceId}/story/revisions/memory-preview`);
 }
 
 export function readRevision(

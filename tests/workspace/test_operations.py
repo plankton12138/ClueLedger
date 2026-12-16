@@ -11,8 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from hastings.workspace.errors import WorkspaceError
-from hastings.workspace.operations import (
+from hastings.workspace.core.errors import WorkspaceError
+from hastings.workspace.ops.operations import (
     Operation,
     OperationStore,
     operation_status_for_run,

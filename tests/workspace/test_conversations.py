@@ -12,14 +12,14 @@ from pathlib import Path
 
 import pytest
 
-from hastings.workspace.conversation_context import execution_facts, replay_public_messages
-from hastings.workspace.errors import WorkspaceError
-from hastings.workspace.state import (
+from hastings.workspace.chat.state import (
     META_TYPE,
     ConversationStore,
     ConversationUiStore,
     workspace_state_root,
 )
+from hastings.workspace.context.conversation_context import execution_facts, replay_public_messages
+from hastings.workspace.core.errors import WorkspaceError
 from tau_agent.messages import AssistantMessage, UserMessage
 
 

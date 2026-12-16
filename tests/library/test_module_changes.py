@@ -14,10 +14,10 @@ from hastings.library import EntryDraft, ModuleLibrary
 from hastings.library.bindings import AssemblyService
 from hastings.library.changes import ChangeEdit, ChangeOperation, ModuleChangeService
 from hastings.library.ids import source_path
-from hastings.workspace.errors import WorkspaceError
-from hastings.workspace.files import Workspace
-from hastings.workspace.materials import MaterialLedger, SourceRef
-from hastings.workspace.module_assembly import AssemblyStore
+from hastings.workspace.context.materials import MaterialLedger, SourceRef
+from hastings.workspace.core.errors import WorkspaceError
+from hastings.workspace.files.workspace import Workspace
+from hastings.workspace.modules.assembly import AssemblyStore
 
 
 def _setup(tmp_path: Path) -> tuple[ModuleLibrary, Workspace, ModuleChangeService]:

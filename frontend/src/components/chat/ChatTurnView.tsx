@@ -1,5 +1,5 @@
 /**
- * 一轮对话（V05-2B）。
+ * 一轮对话。
  *
  * 阅读顺序就是执行顺序：作者要求、模型内容、工具操作、后续回复、本轮结果。
  * 组件按轮次记忆化——只有正在变化的那一轮会重绘，已完成的历史轮次保持原样。
@@ -8,13 +8,11 @@
 import { memo } from "react";
 
 import type { RunPhase } from "../../api/workspace";
-import { hasLaterStorySubmission, hasSavedStoryChanges, runStatusLabel, type ChatMessage, type ChatTurn } from "../../state/chatMessages";
+import { runStatusLabel, type ChatMessage, type ChatTurn } from "../../state/chatMessages";
 import AssistantMessageView from "./AssistantMessageView";
-import AuthorQuestionCard from "./AuthorQuestionCard";
 import ModuleChangeCard from "./ModuleChangeCard";
 import ReviewReportView from "./ReviewReport";
 import TaskCard from "./TaskCard";
-import StoryCommitCard from "./StoryCommitCard";
 import ToolActivity from "./ToolActivity";
 import TurnContextSummary from "./TurnContextSummary";
 import TurnIdeas from "./TurnIdeas";
@@ -79,10 +77,9 @@ function ChatTurnView({
       <TurnIdeas ideas={turn.ideas} />
       {turn.injection && <TurnContextSummary injection={turn.injection} />}
       <TaskCard turn={turn} />
-      <StoryCommitCard commits={turn.storyCommits} workspaceId={workspaceId} />
       <ModuleChangeCard turn={turn} workspaceId={workspaceId} conversationId={conversationId} />
 
-      {turn.items.map((item, index) => {
+      {turn.items.map((item) => {
         if (item.kind === "message") {
           return (
             <AssistantMessageView
@@ -109,15 +106,13 @@ function ChatTurnView({
           );
         }
         return (
-          <ToolActivity key={item.key} tool={item.tool} submittedLater={hasLaterStorySubmission(turn, index)} />
+          <ToolActivity key={item.key} tool={item.tool} />
         );
       })}
 
       {turn.incomplete && (
         <p className="chat-note">这段记录不完整：部分内容没有保存下来，以上的文字就是全部。</p>
       )}
-
-      <AuthorQuestionCard turn={turn} running={running} />
 
       {turn.errors.map((error) => (
         <div key={error.key} className="chat-error">
@@ -135,8 +130,7 @@ function ChatTurnView({
         <div className={`chat-card ${result.status === "completed" ? "result" : "warn"}`} data-testid="turn-result" data-status={result.status}>
           <div className="flex items-center gap-2">
             <span className="font-bold">{STATUS_LABEL[result.status] ?? result.status}</span>
-            <span className="text-sub">{result.recording === "no_change" && hasSavedStoryChanges(turn)
-              ? "构思已保存" : RECORDING_LABEL[result.recording] ?? result.recording}</span>
+            <span className="text-sub">{RECORDING_LABEL[result.recording] ?? result.recording}</span>
             {result.commit && (
               <code className="text-[10px] text-mute">{result.commit.slice(0, 7)}</code>
             )}

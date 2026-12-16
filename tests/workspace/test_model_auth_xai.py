@@ -28,7 +28,7 @@ from hastings.server.model_auth_xai import (
     XAIGrokAuthProvider,
 )
 from hastings.server.model_credential import SubscriptionCredential
-from hastings.workspace.errors import WorkspaceError
+from hastings.workspace.core.errors import WorkspaceError
 
 NOW = 1_700_000_000.0
 

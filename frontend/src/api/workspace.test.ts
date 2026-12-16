@@ -1,5 +1,5 @@
 /**
- * 文件工作区客户端（0.4 V04-4）。
+ * 文件工作区客户端。
  *
  * 这里只钉契约：URL 与请求体形状、错误信封转成带 code 的异常、SSE 分块解析。
  * 真正的服务端行为由后端测试与浏览器走查负责。
@@ -212,7 +212,7 @@ describe("事件流解析", () => {
   });
 });
 
-describe("会话（V04-10）", () => {
+describe("会话", () => {
   it("首次发送把提示与请求标识一起提交，不再先建空会话", async () => {
     const calls: { url: string; init?: RequestInit }[] = [];
     vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
@@ -294,7 +294,7 @@ describe("会话（V04-10）", () => {
   });
 });
 
-describe("请求头（V04-10 补）", () => {
+describe("请求头", () => {
   it("带 If-Match 时仍保留 Content-Type，否则后端解析不了 body", async () => {
     let sent: Record<string, string> = {};
     vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {

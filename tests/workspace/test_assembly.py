@@ -10,11 +10,11 @@ from pathlib import Path
 
 import pytest
 
-from hastings.workspace.assembly import Exclusion, Partition, assemble
-from hastings.workspace.context import build_assembled_context
-from hastings.workspace.errors import WorkspaceError
-from hastings.workspace.files import Workspace
-from hastings.workspace.state import workspace_state_root
+from hastings.workspace.chat.state import workspace_state_root
+from hastings.workspace.context.assembly import Exclusion, Partition, assemble
+from hastings.workspace.context.builder import build_assembled_context
+from hastings.workspace.core.errors import WorkspaceError
+from hastings.workspace.files.workspace import Workspace
 
 
 def _workspace(tmp_path: Path) -> Workspace:
@@ -107,95 +107,3 @@ def test_summary_reports_profile_and_usage(tmp_path: Path) -> None:
 
 def test_workspace_state_root_keeps_previous_path(tmp_path: Path) -> None:
     assert workspace_state_root(tmp_path, "w1") == tmp_path / "workspaces" / "w1"
-
-
-def test_timeline_partition_reaches_writer_and_review(tmp_path: Path) -> None:
-    """状态分区进写作与检查两种用途。"""
-    from hastings.workspace.evidence import ObservedEvidence
-    from hastings.workspace.timeline import TimelineEntry, TimelineStore
-
-    workspace = _workspace(tmp_path)
-    chapter = workspace.read("正文/0001 雨夜.md")
-    quote = "雪压住了山路。"
-    start = chapter.text.index(quote)
-    evidence = ObservedEvidence(
-        path=chapter.path,
-        digest=chapter.digest,
-        start=start,
-        end=start + len(quote),
-        quote=quote,
-    )
-    TimelineStore(tmp_path / "state").replace(
-        (
-            TimelineEntry(
-                chapter=1, when="十月二十日深夜", span="整夜", location="旅馆", evidence=evidence
-            ),
-        )
-    )
-    stores = {
-        "timeline_store": TimelineStore(tmp_path / "state"),
-    }
-
-    writer = build_assembled_context(workspace, profile="writer", as_of_chapter=1, **stores)
-    review = build_assembled_context(workspace, profile="review", as_of_chapter=1, **stores)
-
-    for assembled in (writer, review):
-        keys = [part.key for part in assembled.parts]
-        assert "timeline" in keys
-        assert "十月二十日深夜" in assembled.text
-
-
-def test_overdue_clue_reaches_the_writer_context(tmp_path: Path) -> None:
-    """超期未回收的线索必须出现在写作上下文里，已回收的不占预算。"""
-    from hastings.workspace.clues import ClueEntry, ClueStore
-    from hastings.workspace.evidence import ObservedEvidence
-
-    workspace = _workspace(tmp_path)
-    workspace.write("正文/0002 来信.md", "第二章 来信\n\n雪压住了山路。", expected_digest=None)
-    chapter = workspace.read("正文/0001 雨夜.md")
-    quote = "雪压住了山路。"
-    start = chapter.text.index(quote)
-    evidence = ObservedEvidence(
-        path=chapter.path,
-        digest=chapter.digest,
-        start=start,
-        end=start + len(quote),
-        quote=quote,
-    )
-    ClueStore(tmp_path / "state").replace(
-        (
-            ClueEntry(
-                clue="门锁内侧有擦痕",
-                planted_chapter=1,
-                due_chapter=2,
-                status="open",
-                supports="凶手从内侧开门",
-                evidence=evidence,
-            ),
-            ClueEntry(
-                clue="已回收的伞",
-                planted_chapter=1,
-                due_chapter=None,
-                status="resolved",
-                supports="",
-                evidence=evidence,
-                resolution_chapter=2,
-                resolution_evidence=evidence,
-            ),
-        )
-    )
-
-    assembled = build_assembled_context(
-        workspace, profile="writer", as_of_chapter=2, clue_store=ClueStore(tmp_path / "state")
-    )
-
-    keys = [part.key for part in assembled.parts]
-    assert "clues" in keys
-    assert "门锁内侧有擦痕" in assembled.text
-    assert "已超期" in assembled.text
-    assert "已回收的伞" not in assembled.text
-
-
-def test_no_clue_partition_when_nothing_is_pending(tmp_path: Path) -> None:
-    assembled = build_assembled_context(_workspace(tmp_path), profile="writer", clue_store=None)
-    assert "clues" not in [part.key for part in assembled.parts]

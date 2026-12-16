@@ -12,18 +12,16 @@ describe("讨论焦点草稿", () => {
   it("准备焦点只登记引用，不发送也不创建会话", () => {
     useDiscussionFocusStore.getState().prepare({
       focus: {
-        kind: "object",
-        object_kind: "node",
-        object_id: "n1",
-        variant_id: "main",
-        story_revision: "rev_1",
+        kind: "chapter",
+        path: "正文/0001.md",
+        digest: "d1",
       },
-      label: "构思：抵达",
+      label: "本章：第一章",
     });
 
     const state = useDiscussionFocusStore.getState();
-    expect(state.entries.new?.label).toBe("构思：抵达");
-    expect(currentDiscussionFocus(state)?.focus.kind).toBe("object");
+    expect(state.entries.new?.label).toBe("本章：第一章");
+    expect(currentDiscussionFocus(state)?.focus.kind).toBe("chapter");
   });
 
   it("切换会话后焦点按槽位隔离，清空不会误删另一段讨论", () => {

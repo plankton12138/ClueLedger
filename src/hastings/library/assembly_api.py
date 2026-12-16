@@ -1,4 +1,4 @@
-"""作品装配接口（0.8 D）。
+"""作品装配接口。
 
 ``GET/PUT /assembly`` 读写当前作品的绑定清单；``POST /module-updates`` 对应界面上的
 「保存并用于本作品」，分别返回发布与绑定两步的结果。
@@ -22,11 +22,11 @@ from hastings.library.changes import ChangeEdit, ChangeOperation, ModuleChangeSe
 from hastings.library.derive import derive_workspace
 from hastings.library.ids import new_id
 from hastings.library.modules import ModuleLibrary
-from hastings.workspace.errors import WorkspaceError
-from hastings.workspace.git import GitRepo
-from hastings.workspace.locations import default_workspace_root
-from hastings.workspace.module_assembly import Binding, ModuleRef
-from hastings.workspace.state import ConversationStore, RecentWorkspaces, workspace_state_root
+from hastings.workspace.chat.state import ConversationStore, RecentWorkspaces, workspace_state_root
+from hastings.workspace.core.errors import WorkspaceError
+from hastings.workspace.core.locations import default_workspace_root
+from hastings.workspace.files.git import GitRepo
+from hastings.workspace.modules.assembly import Binding, ModuleRef
 
 __all__ = ["create_assembly_router"]
 

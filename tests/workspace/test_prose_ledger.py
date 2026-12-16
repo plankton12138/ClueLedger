@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 
-from hastings.workspace.prose_ledger import (
+from hastings.workspace.files.prose_ledger import (
     earliest_missing,
     empty_ledger,
     load_ledger,

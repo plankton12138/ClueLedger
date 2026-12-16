@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from hastings.workspace.compaction import trim_request_messages
+from hastings.workspace.context.compaction import trim_request_messages
 from tau_agent.messages import (
     AssistantMessage,
     TextContent,

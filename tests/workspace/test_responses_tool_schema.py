@@ -7,10 +7,10 @@ from pathlib import Path
 
 import pytest
 
-from hastings.workspace.agent import RunContext, build_tools
-from hastings.workspace.files import Workspace
-from hastings.workspace.git import GitRepo
-from hastings.workspace.service import WriteSession
+from hastings.workspace.chat.agent import RunContext, build_tools
+from hastings.workspace.chat.service import WriteSession
+from hastings.workspace.files.git import GitRepo
+from hastings.workspace.files.workspace import Workspace
 from tau_ai.openai_codex import _tool_to_codex
 from tau_ai.openai_compatible import _tool_to_responses
 

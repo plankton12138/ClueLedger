@@ -7,8 +7,7 @@
 
 from __future__ import annotations
 
-from hastings.workspace.prose_ledger import ProseLedger, reconcile
-from hastings.workspace.structure_assembly import (
+from hastings.workspace.context.structure_assembly import (
     LooseCheckRow,
     StructureLayers,
     StructureSnapshot,
@@ -19,6 +18,7 @@ from hastings.workspace.structure_assembly import (
     split_structure_layers,
     structure_section_text,
 )
+from hastings.workspace.files.prose_ledger import ProseLedger, reconcile
 
 _STRUCTURE = """\
 ## 铁律

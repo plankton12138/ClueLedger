@@ -18,8 +18,8 @@ from pathlib import Path
 
 import pytest
 
-from hastings.workspace.errors import WorkspaceError
-from hastings.workspace.files import (
+from hastings.workspace.core.errors import WorkspaceError
+from hastings.workspace.files.workspace import (
     Workspace,
     digest_bytes,
     is_managed_path,

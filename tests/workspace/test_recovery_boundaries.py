@@ -1,7 +1,6 @@
-"""1.0 S7：切作品、改名、删除与重启的边界（LC01／LC02）。
+"""切作品、改名、删除与重启的边界。
 
-这些用例只走真实文件、账本与事件流；模型要么是脚本化的，要么被禁止调用。
-迟到响应、重启后自动重跑与断网失败都按「不自动花钱」判定。
+只走真实文件、会话与状态目录；禁止调用模型。
 """
 
 from __future__ import annotations
@@ -12,10 +11,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from hastings.server.file_app import create_workspace_app
-from hastings.workspace.clue_store import ClueLedgerStore
-from hastings.workspace.clues import create_clue_identity
-from hastings.workspace.files import Workspace
-from hastings.workspace.state import RecentWorkspaces, workspace_state_root
+from hastings.workspace.chat.state import ConversationStore, RecentWorkspaces, workspace_state_root
+from hastings.workspace.files.workspace import Workspace
 
 FIRST = "正文/0001 遗书.md"
 SECOND = "正文/0002 照片.md"
@@ -32,16 +29,16 @@ def _book(root: Path) -> Workspace:
     return workspace
 
 
-def _seed(workspace: Workspace, store: ClueLedgerStore) -> str:
-    """建一条线索；返回线索标识。"""
-    return str(
-        create_clue_identity(
-            store,
-            title="公开的照片",
-            request_key="seed-clue",
-            expected_revision=store.read().revision,
-        )["clue_id"]
+def _conversation(root: Path) -> str:
+    store = ConversationStore(root)
+    accepted = store.create_with_first_turn(
+        text="核对第一章细节。", request_key="boundary-chat", turn_id="boundary-chat-turn"
     )
+    store.append(
+        accepted.conversation_id,
+        {"type": "run_finished", "turn_id": "boundary-chat-turn", "status": "completed"},
+    )
+    return accepted.conversation_id
 
 
 @pytest.fixture
@@ -49,7 +46,7 @@ def registry(tmp_path: Path) -> RecentWorkspaces:
     return RecentWorkspaces(tmp_path / "state")
 
 
-def test_rename_keeps_clue_lineage(registry: RecentWorkspaces, tmp_path: Path) -> None:
+def test_rename_moves_conversation_state(registry: RecentWorkspaces, tmp_path: Path) -> None:
     client = TestClient(
         create_workspace_app(workspaces=registry, provider_factory=_no_model)  # type: ignore[arg-type]
     )
@@ -57,12 +54,8 @@ def test_rename_keeps_clue_lineage(registry: RecentWorkspaces, tmp_path: Path) -
     root.parent.mkdir()
     created = client.post("/api/file-workspaces", json={"path": str(root), "create": True}).json()
     workspace_id = str(created["id"])
-    workspace = _book(root)
-    store = ClueLedgerStore(workspace_state_root(registry.root, workspace_id))
-    _seed(workspace, store)
-    lineage = store.read().ledger
-    assert lineage is not None
-    before = lineage.workspace_lineage
+    _book(root)
+    cid = _conversation(workspace_state_root(registry.root, workspace_id))
 
     renamed = client.patch(f"/api/file-workspaces/{workspace_id}", json={"name": "新名"})
     assert renamed.status_code == 200, renamed.text
@@ -70,14 +63,12 @@ def test_rename_keeps_clue_lineage(registry: RecentWorkspaces, tmp_path: Path) -
     assert new_id != workspace_id
     assert not workspace_state_root(registry.root, workspace_id).exists()
 
-    moved = ClueLedgerStore(workspace_state_root(registry.root, new_id)).read()
-    assert moved.ledger is not None
-    # 改名只换登记与目录，不换线索身份。
-    assert moved.ledger.workspace_lineage == before
-    assert client.get(f"/api/file-workspaces/{workspace_id}/clue-ledger").status_code == 404
+    moved = client.get(f"/api/file-workspaces/{new_id}/conversations/{cid}/messages")
+    assert moved.status_code == 200, moved.text
+    assert client.get(f"/api/file-workspaces/{workspace_id}/conversations").status_code == 404
 
 
-def test_delete_removes_clue_state_and_read_does_not_recreate(
+def test_delete_removes_state_and_read_does_not_recreate(
     registry: RecentWorkspaces, tmp_path: Path
 ) -> None:
     client = TestClient(
@@ -86,21 +77,18 @@ def test_delete_removes_clue_state_and_read_does_not_recreate(
     root = tmp_path / "雪山旅馆"
     created = client.post("/api/file-workspaces", json={"path": str(root), "create": True}).json()
     workspace_id = str(created["id"])
-    workspace = _book(root)
-    store = ClueLedgerStore(workspace_state_root(registry.root, workspace_id))
-    _seed(workspace, store)
+    _book(root)
+    state_root = workspace_state_root(registry.root, workspace_id)
+    _conversation(state_root)
 
     removed = client.request(
         "DELETE", f"/api/file-workspaces/{workspace_id}", json={"confirmed_path": str(root)}
     )
     assert removed.status_code == 200, removed.text
-    assert not store.root.exists()
+    assert not state_root.exists()
 
-    # 删除之后任何读取都不能把状态目录重新建出来，更不能写回空账本。
-    gone = ClueLedgerStore(store.root).read()
-    assert gone.ledger is None
-    assert not store.file.exists()
-    assert not store.root.exists()
+    assert ConversationStore(state_root).conversations() == ()
+    assert not state_root.exists()
     assert client.get(f"/api/file-workspaces/{workspace_id}/conversations").status_code == 404
 
 

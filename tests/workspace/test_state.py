@@ -11,8 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from hastings.workspace.errors import WorkspaceError
-from hastings.workspace.state import RecentWorkspaces, binding_id, default_state_root
+from hastings.workspace.chat.state import RecentWorkspaces, binding_id, default_state_root
+from hastings.workspace.core.errors import WorkspaceError
 
 
 def _directory(tmp_path: Path, name: str) -> Path:

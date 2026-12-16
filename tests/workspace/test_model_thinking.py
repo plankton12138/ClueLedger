@@ -24,7 +24,7 @@ from hastings.server.provider_config import (
     save_server_config,
 )
 from hastings.server.provider_runtime import build_provider
-from hastings.workspace.state import RecentWorkspaces
+from hastings.workspace.chat.state import RecentWorkspaces
 from tau_ai.openai_compatible import OpenAICompatibleProvider
 
 

@@ -1,4 +1,4 @@
-"""用当前组合派生新作品（0.8 D）。
+"""用当前组合派生新作品。
 
 派生只复制**装配**：新作品固定同一批模块版本（可替换其中几项），但没有正文、没有灵感、
 没有会话与观察记录。作者从空白开始写，库里的内容仍只有一份。
@@ -18,9 +18,9 @@ from typing import Any
 
 from hastings.library.modules import ModuleLibrary
 from hastings.library.storage import atomic_write_text, now_iso
-from hastings.workspace.errors import WorkspaceError
-from hastings.workspace.files import Workspace
-from hastings.workspace.module_assembly import Assembly, AssemblyStore, Binding, ModuleRef
+from hastings.workspace.core.errors import WorkspaceError
+from hastings.workspace.files.workspace import Workspace
+from hastings.workspace.modules.assembly import Assembly, AssemblyStore, Binding, ModuleRef
 
 __all__ = ["DERIVE_MARKER", "DeriveResult", "derive_workspace"]
 

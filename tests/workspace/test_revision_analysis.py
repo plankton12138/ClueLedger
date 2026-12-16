@@ -15,12 +15,12 @@ from fastapi.testclient import TestClient
 
 from hastings.server.file_app import create_workspace_app
 from hastings.server.provider_runtime import ModelSnapshot
-from hastings.workspace.revision_analysis import AnalysisDecision, _style_after
-from hastings.workspace.state import RecentWorkspaces
+from hastings.workspace.chat.state import RecentWorkspaces
+from hastings.workspace.files.workspace import Workspace
+from hastings.workspace.revisions.analysis import AnalysisDecision, _style_after
+from hastings.workspace.revisions.store import chapter_id_for_path
 from tau_agent.messages import AssistantMessage
 from tau_agent.provider_events import AssistantDoneEvent, TextDeltaEvent
-
-from .chapter_seed import seed_chapter
 
 
 class _FakeProvider:
@@ -72,18 +72,15 @@ def _setup_edited_chapter(client: TestClient, tmp_path: Path) -> dict[str, Any]:
     ).json()
     workspace_id = opened["id"]
     base = f"/api/file-workspaces/{workspace_id}/story"
-    created = seed_chapter(
-        tmp_path / "state", workspace_id, root, title="第七章", request_key="chapter:7"
-    )
-    chapter_id = created["chapter_id"]
+    view = Workspace(root).create_chapter("第七章")
+    chapter_id = chapter_id_for_path(view.path)
     draft = "# 第七章\n\n林岚很紧张，她害怕许砚继续追问。\n\n窗外的雨没有停。\n"
     saved = client.put(
         f"{base}/chapters/{chapter_id}/prose",
         json={
             "text": draft,
-            "expected_digest": created["prose_digest"],
+            "expected_digest": view.digest,
             "draft_revision": "draft:1",
-            "candidate_id": None,
             "request_key": "save:first",
         },
     )
@@ -95,7 +92,6 @@ def _setup_edited_chapter(client: TestClient, tmp_path: Path) -> dict[str, Any]:
             "text": edited,
             "expected_digest": saved.json()["prose_digest"],
             "draft_revision": "draft:2",
-            "candidate_id": None,
             "request_key": "save:edit",
         },
     )
@@ -284,7 +280,6 @@ def test_analysis_on_reverted_revision_is_rejected(
             "text": original,
             "expected_digest": current["revision"]["after_digest"],
             "draft_revision": "draft:revert",
-            "candidate_id": None,
             "request_key": "save:revert",
         },
     )

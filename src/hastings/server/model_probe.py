@@ -1,4 +1,4 @@
-"""模型列表读取与连接测试（V04-9B）。
+"""模型列表读取与连接测试。
 
 三件事彼此独立，界面必须分开显示：
 
@@ -39,7 +39,7 @@ from hastings.server.provider_runtime import (
     build_provider,
     is_loopback_url,
 )
-from hastings.workspace.model_activity import request_estimate
+from hastings.workspace.ops.model_activity import request_estimate
 from tau_agent.messages import (
     AgentMessage,
     AssistantMessage,

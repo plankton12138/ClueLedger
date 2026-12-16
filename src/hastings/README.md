@@ -27,13 +27,12 @@ Hastings 提供悬疑小说写作工作台。默认启动是 0.7 工作区：作
 | 材料来源、读取区间、受理快照与有界输出 | `workspace/materials.py` | [V06-A1 读取与材料基础](../../dev-notes/versions/v0.6/notes/V06-A1-materials.md)、[V06-A2 可选参考闭环](../../dev-notes/versions/v0.6/notes/V06-A2-references.md) |
 | 章节索引投影与证据 | `workspace/story_index.py` | [版本 1.2 实现](../../dev-notes/versions/v1.2/notes/implementation.md) |
 | 构思、方案隔离、来源与成组提交 | `workspace/story_models.py`、`workspace/story_store.py`、`workspace/story_changes.py` | [当前实现与验收](../../dev-notes/versions/v1.0.1/notes/P7-implementation-and-acceptance.md) |
-| 采用的授权、范围、关系与实际时间 | `workspace/story_adoption.py`、`workspace/story_authorization.py`、`workspace/story_tools.py` | [授权与采用修复](../../dev-notes/versions/v1.0.1/notes/2026-10-30-authorization-adoption-fixes.md) |
+| 采用的授权、范围、关系与实际时间 | `workspace/story_authorization.py` | [授权与采用修复](../../dev-notes/versions/v1.0.1/notes/2026-10-30-authorization-adoption-fixes.md) |
 | 试读输入、可见性与已公开正文 | `workspace/story_context.py` | [授权与采用修复](../../dev-notes/versions/v1.0.1/notes/2026-10-30-authorization-adoption-fixes.md) |
 | L0 短目录、L1 有界查询与来源标签（0.8 F1） | `workspace/retrieval.py` | [F1 检索基础](../../dev-notes/versions/v0.8/notes/F1-retrieval.md) |
 | 统一模型操作、暂停、继续与恢复 | `workspace/operations.py`、`workspace/compaction_ops.py`、`server/probe_ops.py` | [操作记录](../../dev-notes/versions/v1.0.1/notes/P2-operations.md) |
 | 构思任务目标、候选确认与完成判定 | `workspace/task_intent.py` | [构思创作路由修复](../../dev-notes/versions/v1.0.1/notes/2026-10-30-story-creation-routing-fixes.md) |
 | 只读检查、报告与失效 | `workspace/review.py` | [V06-C1 只读检查](../../dev-notes/versions/v0.6/notes/V06-C1-review.md) |
-| 本轮修改范围、操作检查与承接规则 | `workspace/task_scope.py` | [V06-B1 任务范围基础](../../dev-notes/versions/v0.6/notes/V06-B1-task-scope.md)、[V06-B2 范围事件](../../dev-notes/versions/v0.6/notes/V06-B2-scope-events.md) |
 | HTTP 接口（文件、Git、对话、事件） | `workspace/api.py` | [模块导航](../../dev-notes/versions/v0.5/modules/README.md) |
 | 邮箱账号、会话、验证与 CSRF | `accounts/`、`server/__main__.py`、`server/file_app.py` | [P1 记录](../../dev-notes/versions/v1.4/notes/P1-email-accounts.md) |
 | 账号作品注册与服务器目录 | `accounts/workspaces.py`、`identity.py` | [P2 记录](../../dev-notes/versions/v1.4/notes/P2-isolation.md) |
@@ -46,7 +45,7 @@ Hastings 提供悬疑小说写作工作台。默认启动是 0.7 工作区：作
 | 连接增删改、凭据提交与选择 | `server/model_connections.py` | [模型连接](../../dev-notes/versions/v0.4/modules/model-connections.md) |
 | 模型发现与连接测试 | `server/model_probe.py` | [模型连接](../../dev-notes/versions/v0.4/modules/model-connections.md) |
 | 模型设置接口 | `server/model_api.py` | [模型连接](../../dev-notes/versions/v0.4/modules/model-connections.md) |
-前端壳层在 `frontend/src/components/workspace/`，构思页面在 `frontend/src/components/story/`，对话展示在 `frontend/src/components/chat/`。构思状态在 `frontend/src/state/story.ts`，会话与草稿在 `conversations.ts`，事件归并在 `chatMessages.ts`；客户端入口为 `frontend/src/api/story.ts` 与 `workspace.ts`。当前接口见[接口与页面契约](../../dev-notes/versions/v1.0.1/api-and-frontend.md)。
+前端壳层在 `frontend/src/components/workspace/`，对话展示在 `frontend/src/components/chat/`。会话与草稿在 `conversations.ts`，事件归并在 `chatMessages.ts`；客户端入口为 `frontend/src/api/story.ts` 与 `workspace.ts`。当前接口见[接口与页面契约](../../dev-notes/versions/v1.0.1/api-and-frontend.md)。
 
 ## 包职责
 
@@ -57,9 +56,7 @@ Hastings 提供悬疑小说写作工作台。默认启动是 0.7 工作区：作
 | `server/` | 启动入口、文件应用装配、供应商预设与连接配置、模型设置接口、协议构造与连接测试 |
 | `accounts/` | 邮箱账号、密码哈希、服务器会话、一次性凭证、限速与认证邮件 |
 | `infrastructure/` | 凭据存储（系统凭据存储优先，回落内存） |
-| `domain/` | 仍在使用的遗留文件：`repository/serialization.py`（内容散列） |
 | `application/` | 错误基元与凭据端口 |
-| `interfaces/` | 接口层基础包 |
 
 `packaging/` 是 sidecar 打包规格，入口 `sidecar_entry.py` 仍有效。
 

@@ -5,8 +5,8 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from hastings.server.file_app import create_workspace_app
-from hastings.workspace.files import Workspace
-from hastings.workspace.state import RecentWorkspaces, workspace_state_root
+from hastings.workspace.chat.state import RecentWorkspaces, workspace_state_root
+from hastings.workspace.files.workspace import Workspace
 
 
 def test_reading_position_survives_restart_and_rename_without_model(tmp_path: Path) -> None:

@@ -1,11 +1,3 @@
-/**
- * 「本章修订」与「写作约定」的内容区。
- *
- * 状态切换由对话栏统一承担，这里只负责读取与呈现。正文修订按次选择，分析、采纳与
- * 写作约定编辑都在同一个工作区完成：分析结论按「写作约定 / 全书结构 / 模块 / 本章」
- * 分组，作者可以只选其中几条写回 STYLE.md，也可以直接编辑整份约定。
- */
-
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
@@ -13,6 +5,10 @@ import {
   applyRevisionAnalysis,
   applyStructureDecisions,
   listRevisions,
+  listWorkspaceRevisions,
+  updateRevisionMemory,
+  type MemoryStatus,
+  type RevisionMemoryUpdate,
   readRevision,
   readRevisionAnalysis,
   readStyle,
@@ -27,6 +23,7 @@ import {
 import { writingKey } from "../../api/writing";
 import { useModuleLibraryStore } from "../../state/moduleLibrary";
 import { errorMessage } from "../../api/errors";
+import { formatChapterLabel, MemoryFields, MemoryPreview, PolicySwitch, StatusBadge, statuses, statusLabel } from "./RevisionMemory";
 import { Button } from "../ui/Button";
 
 const SOURCE_LABEL: Record<string, string> = {
@@ -90,70 +87,71 @@ function AnalysisLog({ analysis }: { analysis: RevisionAnalysis }) {
   );
 }
 
-function Hunk({ hunk }: { hunk: RevisionHunk }) {
+function Hunk({ hunk, number, checked, disabled, onToggle }: {
+  hunk: RevisionHunk;
+  number: number;
+  checked?: boolean;
+  disabled: boolean;
+  onToggle: () => void;
+}) {
   return (
-    <li className="rounded-sm border border-[#e2dbc6] bg-[#fffdf6] p-3">
-      <div className="flex items-center gap-2 text-[11px] text-[#8a8267]">
-        <span className="font-semibold text-[#6b5d3e]">
-          {hunk.op === "replace" ? "改写" : hunk.op === "insert" ? "新增" : "删除"}
-        </span>
+    <li className="flex items-start gap-2">
+      {checked !== undefined && (
+        <input type="checkbox" className="mt-2 accent-[#3e6231]" aria-label={`选择第 ${number} 处改稿`}
+          checked={checked} disabled={disabled} onChange={onToggle} />
+      )}
+      <p className="min-w-0 whitespace-pre-wrap break-words font-serif text-[15px] leading-7">
+        {hunk.inline.length ? hunk.inline.map((span, index) => {
+          if (span.kind === "delete") return <del key={index} className="revision-del">{span.text}</del>;
+          if (span.kind === "insert") return <ins key={index} className="revision-ins">{span.text}</ins>;
+          return span.text;
+        }) : (
+          <>
+            {hunk.before && <del className="revision-del">{hunk.before}</del>}
+            {hunk.after && <ins className="revision-ins">{hunk.after}</ins>}
+          </>
+        )}
         {!hunk.active && (
-          <span className="rounded-sm bg-[#f1ead7] px-1.5 py-0.5 text-[#8a7451]">
+          <span className="ml-2 rounded-sm bg-[#f1ead7] px-1.5 py-0.5 font-sans text-[11px] text-[#8a7451]">
             已在后续改稿中失效
           </span>
         )}
-      </div>
-      {hunk.before && (
-        <p className="mt-2 whitespace-pre-wrap break-words text-[13px] leading-7 text-[#4b4737]">
-          {hunk.inline.length > 0 || hunk.op !== "delete"
-            ? hunk.inline
-                .filter(span => span.kind !== "insert")
-                .map((span, index) =>
-                  span.kind === "delete" ? (
-                    <del key={index} className="bg-[#f6dcd7] text-[#8d3a2a] decoration-[#b4553f]">
-                      {span.text}
-                    </del>
-                  ) : (
-                    <span key={index}>{span.text}</span>
-                  ),
-                )
-            : (
-              <del className="bg-[#f6dcd7] text-[#8d3a2a] decoration-[#b4553f]">{hunk.before}</del>
-            )}
-        </p>
-      )}
-      {hunk.after && (
-        <p className="mt-1 whitespace-pre-wrap break-words text-[13px] leading-7 text-[#4b4737]">
-          {hunk.inline.length > 0
-            ? hunk.inline
-                .filter(span => span.kind !== "delete")
-                .map((span, index) =>
-                  span.kind === "insert" ? (
-                    <ins key={index} className="bg-[#e3eed6] text-[#3e6231] no-underline">
-                      {span.text}
-                    </ins>
-                  ) : (
-                    <span key={index}>{span.text}</span>
-                  ),
-                )
-            : (
-              <ins className="bg-[#e3eed6] text-[#3e6231] no-underline">{hunk.after}</ins>
-            )}
-        </p>
-      )}
+      </p>
     </li>
   );
 }
 
-export default function RevisionDrawer({
-  workspaceId,
-  chapterId,
-  initialRevisionId = null,
-  autoAnalyze = false,
-  conversationId = null,
-  view,
-  onShowStyle,
-}: {
+function RevisionChanges({ detail, disabled, onToggle }: {
+  detail: RevisionDetail;
+  disabled: boolean;
+  onToggle: (id: string) => void;
+}) {
+  const ids = detail.revision.selected_hunk_ids;
+  const [choosing, setChoosing] = useState(ids.length > 0);
+  const multiple = detail.hunks.length > 1;
+  return (
+    <>
+      {multiple && (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-1 text-[#6b5d3e]">
+          <span>本次有 {detail.hunks.length} 处修改，{ids.length ? `已指定 ${ids.length} 处给 AI` : "默认全部参与参考"}</span>
+          <button type="button" aria-expanded={choosing} className="underline underline-offset-4"
+            onClick={() => setChoosing(!choosing)}>
+            {choosing ? "完成片段选择" : "只挑部分片段给 AI"}
+          </button>
+        </div>
+      )}
+      <ul className="mt-3 space-y-3">
+        {detail.hunks.map((hunk, index) => (
+          <Hunk key={hunk.id} hunk={hunk} number={index + 1}
+            checked={multiple && choosing ? ids.includes(hunk.id) : undefined}
+            disabled={disabled} onToggle={() => onToggle(hunk.id)} />
+        ))}
+      </ul>
+    </>
+  );
+}
+
+interface DrawerProps {
   workspaceId: string;
   chapterId: string | null;
   initialRevisionId?: string | null;
@@ -161,9 +159,34 @@ export default function RevisionDrawer({
   conversationId?: string | null;
   view: "revisions" | "style";
   onShowStyle: () => void;
-}) {
+  onClose?: () => void;
+}
+
+export default function RevisionDrawer(props: DrawerProps) {
+  const key = JSON.stringify([props.workspaceId, props.chapterId, props.conversationId, props.initialRevisionId]);
+  return <RevisionPanel key={key} {...props} />;
+}
+
+function RevisionPanel({
+  workspaceId,
+  chapterId,
+  initialRevisionId = null,
+  autoAnalyze = false,
+  conversationId = null,
+  view,
+  onShowStyle,
+  onClose,
+}: DrawerProps) {
+  const [preview, setPreview] = useState(false);
+  const [wholeBook, setWholeBook] = useState(!chapterId);
+  const [filter, setFilter] = useState<MemoryStatus | null>(null);
+  const [refreshPending, setRefreshPending] = useState(false);
+  const [listVersion, setListVersion] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [readingDetail, setReadingDetail] = useState(false);
+  const [total, setTotal] = useState(0);
   const [items, setItems] = useState<RevisionSummary[]>([]);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState(initialRevisionId);
   const [detail, setDetail] = useState<RevisionDetail | null>(null);
   const [analysis, setAnalysis] = useState<RevisionAnalysis | null>(null);
   const [style, setStyle] = useState<StyleDocument | null>(null);
@@ -176,49 +199,97 @@ export default function RevisionDrawer({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const autoStarted = useRef(false);
+  const initialSelection = useRef(initialRevisionId);
+  const detailDisabled = !!busy || loading || readingDetail;
+  const handleRemoving = useCallback((removing: boolean) => {
+    setBusy(removing ? "移出参考" : null);
+  }, []);
 
+  const styleToken = useRef(0);
+  const styleEdits = useRef(0);
   const loadStyle = useCallback(async () => {
+    const token = ++styleToken.current;
+    const edits = styleEdits.current;
     const document = await readStyle(workspaceId);
+    if (token !== styleToken.current) return;
     setStyle(document);
+    if (edits !== styleEdits.current) return;
     setStyleDraft(document.text);
     setStyleDirty(false);
   }, [workspaceId]);
 
   useEffect(() => {
     let cancelled = false;
-    void (async () => {
-      try {
-        if (chapterId) {
-          setBusy("读取修订");
-          const page = await listRevisions(workspaceId, chapterId);
-          if (cancelled) return;
-          setItems(page.items);
-          const preferred = initialRevisionId
-            ? page.items.find(item => item.id === initialRevisionId)
-            : undefined;
-          setSelected(preferred?.id ?? page.items[0]?.id ?? null);
-        } else {
-          setItems([]);
-          setSelected(null);
-        }
-        await loadStyle();
-      } catch (exc) {
-        if (!cancelled) setError(errorMessage(exc, "修订"));
-      } finally {
-        if (!cancelled) setBusy(null);
-      }
-    })();
+    void loadStyle().catch(exc => {
+      if (!cancelled) setError(errorMessage(exc, "写作约定"));
+    });
     return () => {
       cancelled = true;
+      styleToken.current++;
     };
-  }, [workspaceId, chapterId, initialRevisionId, loadStyle]);
+  }, [loadStyle]);
 
   useEffect(() => {
-    if (!selected) {
-      setDetail(null);
-      setAnalysis(null);
+    function refresh(event: Event) {
+      if ((event as CustomEvent).detail?.previewOnly) return;
+      setRefreshPending(true);
+    }
+    window.addEventListener("hastings:revision-changed", refresh);
+    return () => window.removeEventListener("hastings:revision-changed", refresh);
+  }, []);
+
+  useEffect(() => {
+    if (!busy && refreshPending) {
+      setRefreshPending(false);
+      setListVersion(version => version + 1);
+    }
+  }, [busy, refreshPending]);
+
+  useEffect(() => {
+    if (view !== "revisions") return;
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    setNotice(null);
+    void (async () => {
+      try {
+        const page = wholeBook || !chapterId
+          ? await listWorkspaceRevisions(workspaceId, { status: filter ?? undefined, limit: 200 })
+          : await listRevisions(workspaceId, chapterId);
+        if (cancelled) return;
+        const rows = page.items.filter(item => !filter || item.memory_status === filter);
+        const requested = initialSelection.current;
+        if (requested && !rows.some(item => item.id === requested)) {
+          const result = await readRevision(workspaceId, requested, conversationId);
+          if (cancelled) return;
+          rows.unshift(result.revision);
+        }
+        initialSelection.current = null;
+        setItems(rows);
+        setTotal("total" in page ? page.total : rows.length);
+        setSelected(previous => rows.some(item => item.id === previous) ? previous : rows[0]?.id ?? null);
+      } catch (exc) {
+        if (!cancelled) {
+          setTotal(0);
+          setItems([]);
+          setSelected(null);
+          setError(errorMessage(exc, "修订"));
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [view, workspaceId, chapterId, conversationId, wholeBook, filter, listVersion]);
+
+  useEffect(() => {
+    setDetail(current => current?.revision.id === selected ? current : null);
+    setAnalysis(null);
+    if (view !== "revisions" || !selected || loading) {
+      setReadingDetail(false);
       return;
     }
+    setReadingDetail(true);
     let cancelled = false;
     void (async () => {
       try {
@@ -234,13 +305,18 @@ export default function RevisionDrawer({
           setNotice(null);
         }
       } catch (exc) {
-        if (!cancelled) setError(errorMessage(exc, "修订"));
+        if (!cancelled) {
+          setDetail(null);
+          setError(errorMessage(exc, "修订"));
+        }
+      } finally {
+        if (!cancelled) setReadingDetail(false);
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [workspaceId, selected, conversationId]);
+  }, [view, workspaceId, selected, conversationId, loading]);
 
   useEffect(() => {
     if (!analysis || (analysis.status !== "queued" && analysis.status !== "running")) return;
@@ -278,13 +354,53 @@ export default function RevisionDrawer({
   );
 
   useEffect(() => {
-    if (!autoAnalyze || autoStarted.current || !detail || !detail.analyzable) return;
-    if (analysis) return;
+    if (!autoAnalyze || autoStarted.current || detailDisabled || !detail?.analyzable) return;
+    if (detail.revision.id !== selected) return;
+    if (analysis || (initialRevisionId && initialRevisionId !== detail.revision.id)) return;
     autoStarted.current = true;
     void analyze();
     // analyze 只依赖当前详情；自动发起一次后由 autoStarted 挡住重复。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoAnalyze, detail, analysis]);
+  }, [autoAnalyze, detail, analysis, detailDisabled, selected, initialRevisionId]);
+
+  async function updateMemory(input: RevisionMemoryUpdate) {
+    if (!detail || detailDisabled) return;
+    setBusy("更新示范");
+    setError(null);
+    setNotice(null);
+    try {
+      const updated = await updateRevisionMemory(workspaceId, detail.revision.id, input);
+      window.dispatchEvent(new CustomEvent("hastings:revision-changed", { detail: { previewOnly: true } }));
+      const revision = {
+        ...updated.revision,
+        analyzable: updated.analyzable,
+        active_hunk_count: updated.active_hunk_ids.length,
+      };
+      if (filter && filter !== revision.memory_status) {
+        const remaining = items.filter(item => item.id !== revision.id);
+        setItems(remaining);
+        setTotal(value => value - 1);
+        setSelected(remaining[0]?.id ?? null);
+        setDetail(null);
+        setAnalysis(null);
+      } else {
+        setItems(rows => rows.map(item => item.id === revision.id ? revision : item));
+        setDetail(current => current?.revision.id === revision.id ? { ...current, ...updated, revision } : current);
+      }
+      if (input.author_note !== undefined) setNotice("已保存批注。");
+    } catch (exc) {
+      setError(errorMessage(exc, "修订示范"));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  function toggleHunk(id: string) {
+    if (!detail) return;
+    const ids = detail.revision.selected_hunk_ids;
+    const selectedIds = ids.includes(id) ? ids.filter(value => value !== id) : [...ids, id];
+    void updateMemory({ selected_hunk_ids: selectedIds });
+  }
 
   async function analyze() {
     if (!detail || !detail.analyzable) return;
@@ -394,6 +510,7 @@ export default function RevisionDrawer({
 
   function openProposal() {
     if (!analysis) return;
+    styleEdits.current++;
     setStyleDraft(analysis.proposed_style_text);
     setStyleDirty(true);
     onShowStyle();
@@ -418,7 +535,16 @@ export default function RevisionDrawer({
     ) ?? [];
 
   return (
-    <section className="flex min-h-0 flex-1 flex-col bg-[#fbf8ef]" aria-label="修订与写作约定">
+    <section className="revision-stage flex min-h-0 flex-1 flex-col bg-[#fbf8ef]" aria-label="修订与写作约定">
+      <header className="flex items-center justify-between gap-3 border-b border-[#d8cfb2] px-4 py-2 text-[#4b4737]">
+        <div>
+          <h2 className="font-serif text-lg font-semibold">{view === "style" ? "写作约定 · STYLE.md" : "修订记忆"}</h2>
+          {view === "revisions" && (
+            <p className="mt-1 text-xs leading-5 text-[#6b5d3e]">你在稿纸里改过的句子会留在这里，AI 下次写正文时会照着学。</p>
+          )}
+        </div>
+        {onClose && <Button size="compact" onClick={onClose}>返回稿纸</Button>}
+      </header>
       {(error || notice) && (
         <div className={`flex-none px-4 py-2 text-xs ${error ? "bg-[#f8e4de] text-[#8d3a2a]" : "bg-[#edf3e2] text-[#3e6231]"}`}>
           {error ?? notice}
@@ -426,63 +552,107 @@ export default function RevisionDrawer({
       )}
 
       {view === "revisions" ? (
-        <div className="flex min-h-0 flex-1 flex-col">
-          {items.length === 0 ? (
-            <p className="px-4 py-4 text-xs leading-6 text-[#8a8267]">
-              {busy ?? "这一章还没有可分析的改稿。亲手改一段正文，或用对话让模型改完并保存后，这里会出现记录。"}
-            </p>
-          ) : (
-            <>
-              <div className="flex flex-none flex-wrap items-center gap-2 border-b border-[#e2dbc6] px-3 py-2">
-                <select
-                  aria-label="选择修订记录"
-                  className="well-input min-w-0 flex-1 px-2 py-1 text-xs"
-                  value={selected ?? ""}
-                  disabled={busy !== null}
-                  onChange={event => {
-                    const next = event.target.value;
-                    if (next === selected) return;
-                    setDetail(null);
-                    setAnalysis(null);
-                    setSelected(next);
-                  }}
-                >
-                  {items.map(item => (
-                    <option key={item.id} value={item.id}>
-                      {SOURCE_LABEL[item.source] ?? item.source} · {timeLabel(item.confirmed_at)} · {item.hunk_count} 处
-                      {item.analyzable ? "" : " · 已失效"}
-                    </option>
+        <>
+          <div className="revision-tabs flex gap-4 border-b border-[#d8cfb2] px-4 text-xs text-[#6b5d3e]" role="group" aria-label="修订视图">
+            {[
+              { label: "改稿记录", showPreview: false },
+              { label: "下次写作参考", showPreview: true },
+            ].map(({ label, showPreview }) => (
+              <button
+                type="button"
+                key={label}
+                aria-pressed={preview === showPreview}
+                className="border-b-2 border-transparent py-2 aria-pressed:border-[#6b5d3e] aria-pressed:font-semibold"
+                onClick={() => setPreview(showPreview)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="revision-columns flex min-h-0 flex-1" data-preview={preview}>
+            <div className="revision-management flex min-h-0 min-w-0 flex-1 flex-col text-xs text-[#4b4737]">
+              <div className="flex items-center justify-between gap-2 border-b border-[#e2dbc6] px-3 py-2">
+                <div className="revision-modes" role="group" aria-label="修订范围">
+                  <button type="button" disabled={!chapterId || !!busy} aria-pressed={!wholeBook}
+                    className={wholeBook ? "" : "active"} onClick={() => setWholeBook(false)}>本章</button>
+                  <button type="button" disabled={!!busy} aria-pressed={wholeBook}
+                    className={wholeBook ? "active" : ""} onClick={() => setWholeBook(true)}>全书</button>
+                </div>
+                <select aria-label="按参考方式筛选" className="well-input min-w-0 px-2 py-1"
+                  disabled={!!busy} value={filter ?? ""}
+                  onChange={event => setFilter((event.target.value as MemoryStatus) || null)}>
+                  <option value="">全部记录</option>
+                  {statuses.map(status => (
+                    <option key={status} value={status}>只看：{statusLabel[status]}</option>
                   ))}
                 </select>
-                {detail && (
-                  <Button
-                    size="compact"
-                    variant="primary"
-                    onClick={() => void analyze()}
-                    disabled={!detail.analyzable || busy !== null || analysis?.status === "queued" || analysis?.status === "running"}
-                    disabledReason="这次改动已不在当前正文里"
-                  >
-                    让模型分析
-                  </Button>
-                )}
               </div>
-
-              <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3 text-xs text-[#4b4737]">
-                {!detail ? (
-                  <p className="text-[#8a8267]">{busy ?? "选择一次修订查看差异。"}</p>
-                ) : (
-                  <>
+              {!loading && total > items.length && <p className="px-4 pt-2">共 {total} 条，显示最近 {items.length} 条</p>}
+              {loading || items.length === 0 ? (
+                <p className="p-4 leading-6 text-[#8a8267]">
+                  {loading ? "正在读取改稿记录…" : "当前范围内没有符合条件的改稿记录。"}
+                </p>
+              ) : (
+                <ul aria-label="改稿记录" className="max-h-52 overflow-y-auto border-b border-[#e2dbc6]">
+                  {items.map(item => (
+                    <li key={item.id}>
+                      <button type="button" aria-pressed={selected === item.id} disabled={!!busy}
+                        className="flex w-full items-center gap-2 border-l-2 border-transparent px-3 py-2 text-left leading-5 hover:bg-[#f6f1e4] aria-pressed:border-[#887044] aria-pressed:bg-[#f1ead7]"
+                        onClick={() => {
+                          if (selected === item.id) return;
+                          setDetail(null);
+                          setAnalysis(null);
+                          setError(null);
+                          setNotice(null);
+                          setSelected(item.id);
+                        }}>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate font-medium">
+                            {formatChapterLabel(item.path)} · 改了 {item.hunk_count} 处{item.analyzable ? "" : " · 已不在当前稿"}
+                          </span>
+                          <span className="block truncate text-[11px] text-[#756d54]">
+                            {timeLabel(item.confirmed_at)} · {SOURCE_LABEL[item.source] ?? item.source}
+                            {item.author_note ? ` · 「${item.author_note.slice(0, 18)}…」` : ""}
+                          </span>
+                        </span>
+                        <StatusBadge status={item.memory_status} />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {detail && detail.revision.id === selected && (
+                <div className="min-h-0 flex-1 overflow-y-auto p-3" key={detail.revision.id}>
+                  <article className="rounded-md border border-[#e2dbc6] bg-[#fffdf6] p-3">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0 break-words">
+                        <h3 className="font-serif text-base font-semibold">{formatChapterLabel(detail.revision.path)}</h3>
+                        <p className="mt-1 text-[11px] text-[#756d54]">
+                          {timeLabel(detail.revision.confirmed_at)} · {SOURCE_LABEL[detail.revision.source] ?? detail.revision.source} · 共 {detail.hunks.length} 处改动
+                        </p>
+                      </div>
+                      <PolicySwitch value={detail.revision.memory_status} disabled={detailDisabled}
+                        onChange={status => void updateMemory({ memory_status: status })} />
+                    </div>
+                    <RevisionChanges detail={detail} disabled={detailDisabled} onToggle={toggleHunk} />
+                    <MemoryFields revision={detail.revision} disabled={detailDisabled} update={updateMemory} />
                     {detail.revision.author_message && (
-                    <details className="mt-2 rounded-sm border border-[#e2dbc6] bg-[#fffdf6] p-2">
-                      <summary className="cursor-pointer text-[11px] text-[#6b5d3e]">展开作者原请求</summary>
-                      <p className="mt-1 whitespace-pre-wrap leading-6 text-[#4b4737]">
-                        {detail.revision.author_message}
+                      <details className="mt-2">
+                        <summary className="cursor-pointer text-[#6b5d3e]">展开作者原请求</summary>
+                        <p className="mt-1 whitespace-pre-wrap break-words leading-6">{detail.revision.author_message}</p>
+                      </details>
+                    )}
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-dashed border-[#d8cfb2] pt-3">
+                      <p className="flex-[1_1_13rem] leading-5 text-[#756d54]">
+                        想把这次改法变成长期规律？可让 AI 判断是否写入《写作约定》或全书设定。
                       </p>
-                    </details>
-                  )}
-                  <ul className="mt-3 space-y-2">
-                    {detail.hunks.map(hunk => <Hunk key={hunk.id} hunk={hunk} />)}
-                  </ul>
+                      <Button size="compact" onClick={() => void analyze()}
+                        disabled={!detail.analyzable || detailDisabled || analysis?.status === "queued" || analysis?.status === "running"}
+                        disabledReason={!detail.analyzable ? "这次改动已不在当前正文里" : undefined}>
+                        提炼成全书规则 / 更新设定
+                      </Button>
+                    </div>
+                  </article>
 
                   {analysis && (
                     <section className="mt-5 rounded-sm border border-[#d8cfb2] bg-[#fffdf6] p-3">
@@ -725,22 +895,26 @@ export default function RevisionDrawer({
                       )}
                     </section>
                   )}
-                </>
+                </div>
               )}
             </div>
-            </>
-          )}
-        </div>
+            <aside className="revision-preview flex min-h-0 min-w-0 flex-1 flex-col bg-[#fffdf6]" aria-label="下次写作参考">
+              <MemoryPreview workspaceId={workspaceId} disabled={!!busy} onRemoving={handleRemoving} />
+            </aside>
+          </div>
+        </>
         ) : (
-          <div className="flex min-h-0 flex-1 flex-col px-4 py-3">
+          <div className="mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col px-5 py-4">
             <p className="text-[11px] leading-5 text-[#8a8267]">
               整份写作约定都会进入每次正文生成。只写可执行的规则；一次换景或单处改句通常不足以成为全书规则。
             </p>
             <textarea
               aria-label="写作约定"
-              className="mt-2 min-h-44 flex-1 resize-none rounded-sm border border-[#d8cfb2] bg-[#fffdf6] p-3 font-mono text-[13px] leading-7 text-[#4b4737] outline-none"
+              readOnly={!style || busy === "保存写作约定"}
+              className="mt-2 min-h-44 flex-1 resize-none rounded-sm border border-[#d8cfb2] bg-[#fffdf6] p-6 font-serif text-base leading-8 text-[#4b4737] outline-none focus:border-[#8a8267]"
               value={styleDraft}
               onChange={event => {
+                styleEdits.current++;
                 setStyleDraft(event.target.value);
                 setStyleDirty(true);
               }}
@@ -764,7 +938,7 @@ export default function RevisionDrawer({
                 size="compact"
                 variant="primary"
                 onClick={() => void saveStyleDraft()}
-                disabled={!styleDirty || busy !== null}
+                disabled={!styleDirty || !style || busy !== null}
               >
                 保存
               </Button>

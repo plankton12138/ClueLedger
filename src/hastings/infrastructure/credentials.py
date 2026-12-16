@@ -1,10 +1,10 @@
-"""凭据存储实现（V03-1.3）：OS 凭据存储优先，内存实现供测试与降级。
+"""凭据存储实现：OS 凭据存储优先，内存实现供测试与降级。
 
 - ``KeyringCredentialStore``：经 ``keyring`` 库走操作系统凭据管理器
   （Windows Credential Manager / macOS Keychain / Secret Service）。
 - ``InMemoryCredentialStore``：进程内字典——测试用；生产降级时使用会
   导致「重启后凭据丢失」的可见故障（档案变不可用），**不是静默回退**，
-  调用方必须向作者明确提示（环境缺失给安装引导，M02）。
+  调用方必须向作者明确提示（环境缺失需给出安装引导）。
 """
 
 from __future__ import annotations

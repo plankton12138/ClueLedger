@@ -9,7 +9,7 @@ import { useWorkspaceModulesStore, workspaceDraftKey, workspaceModuleDirty } fro
 import { Button } from "../ui/Button";
 import { AppDialog } from "../ui/AppDialog";
 
-function MountedModule({ workspaceId,binding,index,count,onChoose,onRemove }: { workspaceId: string; binding: AssemblyBinding; index: number; count: number; onChoose?: () => void; onRemove: () => void }) {
+function MountedModule({ workspaceId,binding,index,count,onChoose,onRemove }: { workspaceId: string; binding: AssemblyBinding; index: number; count: number; onChoose?: () => void | Promise<boolean>; onRemove: () => void }) {
   const library = useModuleLibraryStore();
   const modules = useWorkspaceModulesStore();
   const [expanded,setExpanded] = useState(index===0), [menu,setMenu] = useState(false);
@@ -19,7 +19,11 @@ function MountedModule({ workspaceId,binding,index,count,onChoose,onRemove }: { 
   const dirty = workspaceModuleDirty(modules.drafts[workspaceDraftKey(workspaceId,binding)]);
   useEffect(() => { if (active) setExpanded(true); }, [active]);
   useEffect(() => { if (expanded || active || menu) void modules.load(binding); }, [expanded,active,menu,key,modules.load]);
-  function select(anchor?: string) { modules.select(workspaceId,binding.id,anchor); navigate({ kind:"writing",workspaceId }); onChoose?.(); }
+  async function select(anchor?: string) {
+    if (await onChoose?.() === false) return;
+    modules.select(workspaceId, binding.id, anchor);
+    navigate({ kind: "writing", workspaceId });
+  }
   const outline = document ? moduleOutline(document) : [];
   return <section className="mounted-module">
     <div className="mounted-module-row" data-active={active && !modules.selected?.anchor}>
@@ -43,7 +47,7 @@ function MountedModule({ workspaceId,binding,index,count,onChoose,onRemove }: { 
   </section>;
 }
 
-export default function WorkspaceModules({ workspaceId,onChoose }: { workspaceId: string; onChoose?: () => void }) {
+export default function WorkspaceModules({ workspaceId,onChoose }: { workspaceId: string; onChoose?: () => void | Promise<boolean> }) {
   const library = useModuleLibraryStore();
   const modules = useWorkspaceModulesStore();
   const assembly = library.workspaceId===workspaceId ? library.assembly : null;

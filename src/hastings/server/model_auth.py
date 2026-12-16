@@ -1,4 +1,4 @@
-"""订阅授权会话（V09-1）。
+"""订阅授权会话。
 
 订阅登录不是一次请求，而是一段时间：打开授权页、等作者在浏览器里同意、拿回回调、
 换取令牌、核对这次授权确实覆盖订阅权益。这段时间里的状态是临时的，不该写进配置——
@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from typing import Literal, Protocol, runtime_checkable
 
 from hastings.server.model_credential import SubscriptionCredential, mask_account
-from hastings.workspace.errors import WorkspaceError
+from hastings.workspace.core.errors import WorkspaceError
 
 __all__ = [
     "AuthFlow",
